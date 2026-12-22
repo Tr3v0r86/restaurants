@@ -3,6 +3,7 @@ import { announce, focus, h, mount, uid } from '../dom.js';
 import { onSheetsChange, sheetsOpen } from '../sheet.js';
 import { toast } from '../toast.js';
 import * as P from '../parts.js';
+import { mergeEdit } from './wording.js';
 
 export const otherOf = (ctx) => (ctx.me() === 'b' ? 'a' : 'b');
 
@@ -108,6 +109,43 @@ export function conflictChoices(who, rows) {
   const line = who === 'Looked up' ? 'This was looked up while you were editing.' : `${who} changed this while you were editing.`;
   const el = h('div', { class: 'conflict', tabindex: '-1' }, P.formError(line), groups);
   return { el, keepTheirs: () => theirs };
+}
+
+/**
+ * A refused edit (DESIGN 14.8). base: what the form opened with; mine: what it holds now; theirs: what is
+ * saved now. adopt(key, value) puts their value into a field I left alone, or chose to leave as theirs
+ * last time (kept). Returns null when nothing is left to choose, else the choice to show, as
+ * conflictChoices. Either way theirs is the form's new base.
+ */
+export function conflictChoice(who, { labels, base, mine, theirs, kept = new Set(), say, adopt }) {
+  const now = { ...mine };
+  for (const key of Object.keys(mine)) {
+    if (!kept.has(key) && JSON.stringify(mine[key]) !== JSON.stringify(base[key])) continue;
+    now[key] = base[key];
+    if (JSON.stringify(theirs[key]) !== JSON.stringify(mine[key])) adopt(key, theirs[key]);
+  }
+  const { clashes } = mergeEdit(base, now, theirs);
+  if (!clashes.length) return null;
+  return conflictChoices(who, clashes.map((key) => ({ key, label: labels[key], mine: say(key, mine[key]), theirs: say(key, theirs[key]) })));
+}
+
+/**
+ * For buttons that save without a form: once(node, fn) ignores every tap until the first has settled,
+ * also on a button drawn again meanwhile.
+ */
+export function oneAtATime() {
+  let busy = false;
+  return async (node, fn) => {
+    if (busy) return undefined;
+    busy = true;
+    node?.setAttribute('aria-disabled', 'true');
+    try {
+      return await fn();
+    } finally {
+      busy = false;
+      node?.removeAttribute('aria-disabled');
+    }
+  };
 }
 
 /** Draws into `root` again, keeping the focus on the control with the same data-key. */
