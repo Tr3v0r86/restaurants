@@ -151,8 +151,9 @@ export function openSheet({
       closed = true;
       stack.splice(stack.indexOf(sheet), 1);
       const finish = () => {
-        // Toasts and the live region outlive the sheet.
-        for (const node of el.querySelectorAll(':scope > .toast, :scope > [role="status"]')) document.body.append(node);
+        // Toasts and the live region outlive the sheet, above any sheet still open.
+        const above = stack.filter((other) => other.el.matches(':modal')).at(-1)?.el ?? document.body;
+        for (const node of el.querySelectorAll(':scope > .toast, :scope > [role="status"]')) above.append(node);
         if (el.open) el.close();
         el.remove();
         host?.classList.toggle('has-sheet', stack.some((other) => other.el.parentNode === host));

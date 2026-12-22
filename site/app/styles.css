@@ -692,3 +692,26 @@ dialog .toast { position: absolute; left: 16px; right: 16px; bottom: calc(16px +
   .button, .chip { transition: none; }
 }
 @keyframes fade-out { to { opacity: 0; } }
+
+/* ---- save, plan, go and remember screens ---- */
+.form, .settings, .place-parts { display: flex; flex-direction: column; gap: 16px; }
+.settings > .section + .section { padding-top: 24px; margin-top: 8px; border-top: 1px solid var(--line); }
+.place-parts > .section { padding-top: 24px; margin-top: 8px; border-top: 1px solid var(--line); }
+.pre { white-space: pre-line; }
+.grow { flex: 1; min-width: 0; }
+.link-text { overflow-wrap: anywhere; }
+.save-problem:empty, .rating-problem:empty, .edit-conflict:empty { display: none; }
+.conflict { gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.sheet-foot > .with-reason { flex: 1 1 10rem; }
+.review-when { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.named-link, .failed-item { display: flex; flex-direction: column; gap: 6px; }
+.token-steps { list-style: disc; padding-left: 1.25rem; }
+.list-head { padding: 16px 12px 4px; }
+.row > .row-button { flex: none; }
+dialog.sheet.sheet-finish { min-height: min(26rem, 80dvh); background: var(--plate); }
+.sheet-finish .sheet-body { padding-inline: 16px; }
+.sheet-finish .mark .plate { stroke: var(--plate-ink); }
+.sheet-finish .mark-finish { width: min(280px, 100%); }
+@media (min-width: 1080px) { .view-been .history { max-width: 760px; } }
+/* The close button stays readable while a plain sheet scrolls under it. */
+.sheet:not(.sheet-plate, .sheet-finish) > .sheet-close { background: var(--board); }

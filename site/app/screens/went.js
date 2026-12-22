@@ -1,0 +1,85 @@
+// "We went": save the visit, lay the fork and spoon together, then ask for the review.
+import { tonight } from '../dates.js';
+import { announce, h, mount } from '../dom.js';
+import { finishMark, plateClass } from '../mark.js';
+import { openSheet } from '../sheet.js';
+import { toast } from '../toast.js';
+import * as P from '../parts.js';
+import { saveProblem, tap } from './form-kit.js';
+import { openReview } from './review.js';
+
+let going = false;
+
+/** Says the visit is saved and can wait; Undo takes it back. undo is false when it was there before. */
+export function reviewLater(ctx, visitId, undo) {
+  const action = undo
+    ? {
+        label: 'Undo',
+        onClick: () => {
+          const visit = ctx.db().visits.find((v) => v.id === visitId);
+          return tap(ctx, { type: 'removeVisit', id: visitId, rev: visit.rev }, { toast: false });
+        },
+      }
+    : undefined;
+  toast('Saved. You can review it later', { action });
+}
+
+/** wentTo(ctx, {placeId, planId}) */
+export async function wentTo(ctx, { placeId, planId } = {}) {
+  const db = ctx.db();
+  const place = db.places.find((p) => p.id === placeId);
+  if (!place || going) return;
+  going = true;
+
+  const today = tonight(ctx.now());
+  // A plan for a later day stays: going today is another dinner.
+  const plan = db.plans.find((p) => p.id === planId && p.date <= today);
+  const visitsBefore = new Set(db.visits.filter((v) => !v.removedAt).map((v) => v.id));
+  const action = { type: 'saveVisit', id: crypto.randomUUID(), placeId, planId: plan?.id ?? null, date: plan?.date ?? today };
+
+  const drawing = finishMark({ id: placeId });
+  const problem = h('div', { class: 'stack' });
+  let closed = false;
+  let visit = null;
+  const release = ctx.store.hold();
+  const sheet = openSheet({
+    label: `We went to ${place.name}`,
+    className: 'sheet-finish',
+    content: [drawing.el, problem],
+    onClose: (reason) => {
+      closed = true;
+      going = false;
+      release();
+      // Closed by hand after the save: the review can wait.
+      if (visit && reason !== 'done') reviewLater(ctx, visit.id, !visitsBefore.has(visit.id));
+    },
+  });
+  sheet.el.classList.add('on-plate', plateClass(placeId));
+  sheet.el.addEventListener('click', (event) => {
+    if (!event.target.closest('button')) drawing.skip();
+  });
+
+  async function attempt() {
+    mount(problem);
+    const played = drawing.play();
+    try {
+      visit = await ctx.act(action);
+    } catch (error) {
+      if (closed) return toast(saveProblem(error));
+      drawing.part();
+      mount(problem, P.formError(saveProblem(error)), P.button({ label: 'Try again', kind: 'primary', onClick: attempt }));
+      return;
+    }
+    await played;
+    if (closed) return reviewLater(ctx, visit.id, !visitsBefore.has(visit.id));
+    announce('Saved');
+    const named = await ctx.askNames();
+    if (closed) return;
+    const fresh = !visitsBefore.has(visit.id);
+    sheet.close();
+    if (named) openReview(ctx, visit.id, { fromWent: true, fresh });
+    else reviewLater(ctx, visit.id, fresh);
+  }
+
+  attempt();
+}
