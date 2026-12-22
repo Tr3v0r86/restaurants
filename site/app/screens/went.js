@@ -10,7 +10,7 @@ import { openReview } from './review.js';
 
 let going = false;
 
-/** Says the visit is saved and can wait; Undo takes it back. undo is false when it was there before. */
+/** Says the visit is saved and can wait; Undo takes it back. undo is false when we did not make it. */
 export function reviewLater(ctx, visitId, undo) {
   const action = undo
     ? {
@@ -32,15 +32,18 @@ export async function wentTo(ctx, { placeId, planId } = {}) {
   going = true;
 
   const today = tonight(ctx.now());
-  // A plan for a later day stays: going today is another dinner.
-  const plan = db.plans.find((p) => p.id === planId && p.date <= today);
-  const visitsBefore = new Set(db.visits.filter((v) => !v.removedAt).map((v) => v.id));
+  // A plan for a later day stays: going today is another dinner. One whose time has passed is not later,
+  // even in the small hours, when "tonight" still means yesterday.
+  const started = (p) => p.date <= today || (p.time !== null && Date.parse(`${p.date}T${p.time}:00+07:00`) <= new Date(ctx.now()).getTime());
+  const plan = db.plans.find((p) => p.id === planId && started(p));
   const action = { type: 'saveVisit', id: crypto.randomUUID(), placeId, planId: plan?.id ?? null, date: plan?.date ?? today };
 
   const drawing = finishMark({ id: placeId });
   const problem = h('div', { class: 'stack' });
   let closed = false;
   let visit = null;
+  // The visit has this action's id only when the action made it: the other phone's visit is not ours to undo.
+  const made = () => visit.id === action.id;
   const release = ctx.store.hold();
   const sheet = openSheet({
     label: `We went to ${place.name}`,
@@ -51,7 +54,7 @@ export async function wentTo(ctx, { placeId, planId } = {}) {
       going = false;
       release();
       // Closed by hand after the save: the review can wait.
-      if (visit && reason !== 'done') reviewLater(ctx, visit.id, !visitsBefore.has(visit.id));
+      if (visit && reason !== 'done') reviewLater(ctx, visit.id, made());
     },
   });
   sheet.el.classList.add('on-plate', plateClass(placeId));
@@ -71,11 +74,11 @@ export async function wentTo(ctx, { placeId, planId } = {}) {
       return;
     }
     await played;
-    if (closed) return reviewLater(ctx, visit.id, !visitsBefore.has(visit.id));
+    if (closed) return reviewLater(ctx, visit.id, made());
     announce('Saved');
     const named = await ctx.askNames();
     if (closed) return;
-    const fresh = !visitsBefore.has(visit.id);
+    const fresh = made();
     sheet.close();
     if (named) openReview(ctx, visit.id, { fromWent: true, fresh });
     else reviewLater(ctx, visit.id, fresh);

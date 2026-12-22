@@ -1,5 +1,5 @@
 // The winner screen: the place's colour over everything but the tab bar.
-import { openWinner, button, peopleButton, withReason } from '../parts.js';
+import { openWinner, button, peopleButton, setWorking, withReason } from '../parts.js';
 import { toast } from '../toast.js';
 import { directionsUrl, lastVisit, placeMeta, scores } from '../filters.js';
 import { tonight } from '../dates.js';
@@ -54,12 +54,21 @@ export function showWinner(ctx, { placeId, host, pointerY, returnFocus, oneLeft,
     onClose?.(reason);
   }
 
-  async function goTonight() {
+  let going = false; // one plan however often it is tapped
+
+  async function goTonight(event) {
+    if (going) return;
+    going = true;
+    const node = event.currentTarget;
+    setWorking(node, true);
     try {
       await ctx.act({ type: 'savePlan', placeId, date: tonight(ctx.now()), time: null, note: null, booked: false, booker: null });
       close('planned', 200);
     } catch (error) {
+      setWorking(node, false);
       toast(`Not saved. ${error.message}`);
+    } finally {
+      going = false;
     }
   }
 

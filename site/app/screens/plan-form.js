@@ -1,12 +1,16 @@
 // Plan a place, or change the plan.
+import { toastFor } from '../act.js';
 import { tonight } from '../dates.js';
 import { focus, h, mount, setText } from '../dom.js';
 import { openSheet } from '../sheet.js';
 import * as P from '../parts.js';
-import { conflictChoices, otherOf, saveControl, saveProblem } from './form-kit.js';
+import { conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
 import { dayChoices, longDate, mergeEdit, TIMES } from './wording.js';
 
 const LABELS = { date: 'Day', time: 'Time', note: 'Note', booked: 'Booked', booker: 'Who is booking' };
+const CANCELLED = 'This plan was cancelled, so your changes were not saved.';
+const HAPPENED = 'This dinner has already happened, so the plan was not changed.';
+const same = (a, b) => Object.keys(LABELS).every((key) => a[key] === b[key]);
 
 /** openPlan(ctx, {placeId, planId, date}) */
 export function openPlan(ctx, { placeId, planId, date } = {}) {
@@ -92,10 +96,13 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
   const newId = crypto.randomUUID(); // one per form, so pressing Save again cannot plan twice
   const top = h('div', { class: 'edit-conflict' });
   let clash = null;
+  let sent = null; // what a save with an unknown outcome held
+  let ended = false; // cancelled or gone to elsewhere: there is nothing left to edit
+  const once = oneAtATime();
   const save = saveControl(ctx, { label: 'Save plan', onClick: () => submit() });
   const problem = h('div');
   const removeButton = record
-    ? P.button({ label: 'Remove plan', kind: 'problem', onClick: () => removePlan() })
+    ? P.button({ label: 'Remove plan', kind: 'problem', onClick: (event) => once(event.currentTarget, removePlan) })
     : null;
 
   const form = h(
@@ -120,7 +127,7 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
   const sheet = openSheet({
     title: record ? 'Change the plan' : `Plan ${place.name}`,
     content: form,
-    isDirty: () => JSON.stringify(mine()) !== JSON.stringify(base),
+    isDirty: () => !ended && JSON.stringify(mine()) !== JSON.stringify(base),
     onClose: () => {
       release();
       unsubscribe();
@@ -134,7 +141,17 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
     ctx.openPlace(id);
   }
 
+  function stop(plan) {
+    ended = true;
+    clash = null;
+    mount(top, P.formError(plan.status === 'went' ? HAPPENED : CANCELLED));
+    save.block(true);
+    if (removeButton) removeButton.hidden = true;
+    sheet.scroll.scrollTop = 0;
+  }
+
   async function submit() {
+    if (ended) return;
     const now = mine();
     if (now.date < tonight(ctx.now()) && now.date !== record?.date) {
       other.setError('That day has passed. Use We went instead.');
@@ -147,14 +164,27 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
       for (const key of clash?.keepTheirs() ?? []) delete changes[key];
       if (!Object.keys(changes).length) return done();
     }
+    // Nothing is called planned while something is still to be sorted out.
+    const planned = (after) => after.status === 'planned' && toastFor({ type: 'savePlan' }, after, null, ctx.now()).toast;
     const saved = await save.run(async () => {
-      if (!record) {
-        await ctx.act({ type: 'savePlan', id: newId, placeId: id, ...now });
-        return;
-      }
       try {
-        await ctx.act({ type: 'editPlan', id: record.id, rev: record.rev, changes });
+        if (record) {
+          const { rev } = record;
+          const after = await ctx.act(
+            { type: 'editPlan', id: record.id, rev, changes },
+            { toast: (result) => result.rev !== rev && planned(result) },
+          );
+          if (after.status !== 'planned') refused = after;
+          return;
+        }
+        // After a lost answer this may be the earlier try, landed: the form's changes are then an edit of it.
+        const after = await ctx.act(
+          { type: 'savePlan', id: newId, placeId: id, ...now },
+          { toast: (result) => (!sent || same(pick(result), now)) && planned(result) },
+        );
+        if (after.status !== 'planned' || (sent && !same(pick(after), now))) refused = after;
       } catch (error) {
+        if (error.unconfirmed) sent = now;
         if (error.code !== 'conflict' || !error.current) throw error;
         refused = error.current;
       }
@@ -163,39 +193,38 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
     if (saved) done();
   }
 
+  function adopt(key, value) {
+    if (key === 'date') {
+      days.value = offered(value) ? value : null;
+      other.value = offered(value) ? '' : value;
+    } else if (key === 'time') {
+      chips.value = TIMES.includes(value) ? value : null;
+      clock.value = value && !TIMES.includes(value) ? value : '';
+    } else if (key === 'note') note.value = value ?? '';
+    else if (key === 'booked') booked.input.checked = value;
+    else booker.value = value ?? 'none';
+  }
+
   function resolve(current, now) {
+    if (current.status !== 'planned') return stop(current);
     const theirs = pick(current);
-    const { clashes } = mergeEdit(base, now, theirs);
-    // What I left alone takes its new value.
-    if (now.date === base.date) {
-      days.value = offered(theirs.date) ? theirs.date : null;
-      other.value = offered(theirs.date) ? '' : theirs.date;
-    }
-    if (now.time === base.time) {
-      chips.value = TIMES.includes(theirs.time) ? theirs.time : null;
-      clock.value = theirs.time && !TIMES.includes(theirs.time) ? theirs.time : '';
-    }
-    if (now.note === base.note) note.value = theirs.note ?? '';
-    if (now.booked === base.booked) booked.input.checked = theirs.booked;
-    if (now.booker === base.booker) booker.value = theirs.booker ?? 'none';
-    setText(legend, who());
-    record = current;
-    base = theirs;
-    changedDay();
-    if (!clashes.length) {
-      clash = null;
-      return submit();
-    }
+    // My own earlier try, whose answer was lost, is what I have changed since.
+    if (sent && (!record || same(theirs, sent))) base = sent;
     const say = (key, value) => {
       if (key === 'date') return longDate(value, ctx.now());
       if (key === 'booked') return value ? 'Yes' : 'No';
       if (key === 'booker') return value ? ctx.name(value) : 'No one';
       return value ?? '';
     };
-    clash = conflictChoices(
-      ctx.name(otherOf(ctx)),
-      clashes.map((key) => ({ key, label: LABELS[key], mine: say(key, now[key]), theirs: say(key, theirs[key]) })),
-    );
+    const choice = conflictChoice(ctx.name(otherOf(ctx)), {
+      labels: LABELS, base, mine: now, theirs, kept: clash?.keepTheirs(), say, adopt,
+    });
+    setText(legend, who());
+    record = current;
+    base = theirs;
+    changedDay();
+    clash = choice;
+    if (!clash) return submit();
     mount(top, clash.el);
     save.setLabel('Save this version');
     sheet.scroll.scrollTop = 0;
@@ -209,6 +238,8 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
       await ctx.act({ type: 'editPlan', id: current.id, rev: current.rev, changes: { status: 'cancelled' } });
       done();
     } catch (error) {
+      const saved = ctx.db().plans.find((p) => p.id === record.id);
+      if (saved && saved.status !== 'planned') return stop(saved);
       mount(problem, P.formError(saveProblem(error)));
     }
   }

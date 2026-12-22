@@ -6,7 +6,7 @@ import { icon } from '../icons.js';
 import { placeMark } from '../mark.js';
 import * as P from '../parts.js';
 import { needsAnswer, upcomingByDay } from '../stats.js';
-import { keyed, redraw, tap } from './form-kit.js';
+import { keyed, oneAtATime, redraw, tap } from './form-kit.js';
 import { peopleTopBar } from './tab-top.js';
 import { bookingLine, dayHeading, longDate } from './wording.js';
 
@@ -19,9 +19,10 @@ export function createPlans(ctx) {
 
   const placeOf = (plan) => ctx.db().places.find((p) => p.id === plan.placeId);
 
-  async function fellThrough(plan) {
-    await tap(ctx, { type: 'editPlan', id: plan.id, rev: plan.rev, changes: { status: 'cancelled' } }, { toast: 'Marked as fell through' });
-  }
+  // One at a time: the list moves up under the finger, so a second tap would answer for the next plan.
+  const once = oneAtATime();
+  const fellThrough = (node, plan) =>
+    once(node, () => tap(ctx, { type: 'editPlan', id: plan.id, rev: plan.rev, changes: { status: 'cancelled' } }, { toast: 'Marked as fell through' }));
 
   function asking(plan, first) {
     const place = placeOf(plan);
@@ -33,7 +34,7 @@ export function createPlans(ctx) {
       h('p', { class: 'quiet', text: longDate(plan.date, ctx.now()) }),
       P.buttonRow(
         keyed(P.button({ label: 'Yes, we went', kind: first ? 'primary' : 'secondary', onClick: yes }), `yes-${plan.id}`),
-        keyed(P.button({ label: 'No, it fell through', onClick: () => fellThrough(plan) }), `no-${plan.id}`),
+        keyed(P.button({ label: 'No, it fell through', onClick: (event) => fellThrough(event.currentTarget, plan) }), `no-${plan.id}`),
       ),
     );
   }
@@ -47,7 +48,7 @@ export function createPlans(ctx) {
       keyed(
         h(
           'button',
-          { type: 'button', class: 'row-main', onClick: () => ctx.openPlace(place.id) },
+          { type: 'button', class: 'row-main', onClick: () => ctx.openPlace({ id: place.id, planId: plan.id }) },
           h('span', { class: 'row-mark' }, placeMark({ id: place.id, keen: place.keen, been: ctx.db().visits.some((v) => v.placeId === place.id && !v.removedAt) })),
           h(
             'span',

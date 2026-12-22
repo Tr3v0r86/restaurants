@@ -6,23 +6,30 @@ import * as P from '../parts.js';
 import { icsFor, googleCalendarUrl, today } from '../dates.js';
 import { directionsUrl, placeMeta } from '../filters.js';
 import { openDetails } from './add.js';
-import { copyText, keyed, live, redraw, shareOrCopy, tap } from './form-kit.js';
+import { copyText, keyed, live, oneAtATime, redraw, shareOrCopy, tap } from './form-kit.js';
 import { openPlaceEdit } from './place-edit.js';
 import { visitCard } from './visit-card.js';
 import { bookingLine, currentPlan, dayMonth, longDate, planDue, shareText, shortDate } from './wording.js';
 
-const open = new Map(); // id -> sheet, so a place is never open twice
+const open = new Map(); // id -> {sheet, choose}, so a place is never open twice
 
 const lookingUp = (place) => place.lookup === 'pending' && place.name === 'Looking up the name';
 
-/** openPlace(ctx, id) */
+/** openPlace(ctx, id or {id, planId}): planId is the plan the sheet is to be about. */
 export function openPlace(ctx, args) {
   const id = typeof args === 'string' ? args : args?.id ?? args?.placeId;
   const find = () => ctx.db()?.places.find((p) => p.id === id);
-  if (open.has(id)) return open.get(id);
+  if (open.has(id)) {
+    open.get(id).choose(args?.planId);
+    return open.get(id).sheet;
+  }
   const first = find();
   if (!first) return null;
 
+  let chosen = args?.planId;
+  const planOf = (plans) => currentPlan(plans, id, ctx.now(), chosen);
+  const keenOnce = oneAtATime();
+  const once = oneAtATime(); // the other buttons here that save at once
   let calendar = false;
   let fileUrl = null;
   let stop = () => {};
@@ -37,12 +44,19 @@ export function openPlace(ctx, args) {
       open.delete(id);
     },
   });
-  open.set(id, sheet);
+  open.set(id, {
+    sheet,
+    choose(planId) {
+      if (!planId || planId === chosen) return;
+      chosen = planId;
+      refresh();
+    },
+  });
 
   const signature = () => {
     const db = ctx.db();
     const plans = db.plans.filter((p) => p.placeId === id);
-    const plan = currentPlan(plans, id, ctx.now());
+    const plan = planOf(plans);
     return [find(), plans, db.visits.filter((v) => v.placeId === id), db.people, ctx.me(), plan && planDue(plan, ctx.now()), today(ctx.now()), calendar];
   };
 
@@ -55,14 +69,15 @@ export function openPlace(ctx, args) {
     if (place.removedAt) {
       return [
         h('p', { class: 'quiet', text: 'Removed from the list. Its visits are kept.' }),
-        primary('Put it back on the list', 'undo', () => tap(ctx, { type: 'restorePlace', id }), 'restore'),
+        primary('Put it back on the list', 'undo', (e) => once(e.currentTarget, () => tap(ctx, { type: 'restorePlace', id })), 'restore'),
       ];
     }
     const went = (label = 'We went', kind = second) =>
       kind(label, 'check', () => ctx.wentTo({ placeId: id, planId: plan?.id }), 'went');
     if (plan && planDue(plan, ctx.now())) {
-      const fell = () =>
-        tap(ctx, { type: 'editPlan', id: plan.id, rev: plan.rev, changes: { status: 'cancelled' } }, { toast: 'Marked as fell through' });
+      const fell = (e) =>
+        once(e.currentTarget, () =>
+          tap(ctx, { type: 'editPlan', id: plan.id, rev: plan.rev, changes: { status: 'cancelled' } }, { toast: 'Marked as fell through' }));
       return [went('We went', primary), P.buttonRow(directions(), second('It fell through', 'close', fell, 'fell'))];
     }
     if (plan) {
@@ -84,10 +99,11 @@ export function openPlace(ctx, args) {
     return h('div', { class: 'link-row' }, list);
   }
 
-  async function keen(on) {
-    if (!(await ctx.askNames())) return;
-    await tap(ctx, { type: 'setKeen', id, keen: on });
-  }
+  const keen = (on) =>
+    keenOnce(null, async () => {
+      if (!(await ctx.askNames())) return;
+      await tap(ctx, { type: 'setKeen', id, keen: on });
+    });
 
   function calendarPart(place, plan) {
     if (!calendar) {
@@ -176,7 +192,7 @@ export function openPlace(ctx, args) {
     const place = find();
     if (!place) return sheet.close(); // merged with its twin by the lookup
     const db = ctx.db();
-    const plan = place.removedAt ? null : currentPlan(db.plans, id, ctx.now());
+    const plan = place.removedAt ? null : planOf(db.plans);
     const visits = db.visits.filter((v) => v.placeId === id && !v.removedAt).sort((a, b) => b.date.localeCompare(a.date));
     sheet.setTitle(lookingUp(place) ? 'Looking up the name' : place.name);
     sheet.setMeta(placeMeta(place));
@@ -197,7 +213,7 @@ export function openPlace(ctx, args) {
             'div',
             { class: 'stack' },
             keyed(P.button({ label: 'Edit place', kind: 'plain', icon: 'edit', onClick: () => openPlaceEdit(ctx, { id }) }), 'edit'),
-            keyed(P.button({ label: 'Remove from the list', kind: 'problem', icon: 'remove', onClick: remove }), 'remove'),
+            keyed(P.button({ label: 'Remove from the list', kind: 'problem', icon: 'remove', onClick: (e) => once(e.currentTarget, remove) }), 'remove'),
             addedLine(place),
           ),
     );

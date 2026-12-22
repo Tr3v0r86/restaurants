@@ -78,12 +78,15 @@ export function planDue(plan, now) {
   return new Date(now).getTime() >= at;
 }
 
-/** The plan a place's sheet is about: an old one still waiting for an answer first, else the next one. */
-export function currentPlan(plans, placeId, now) {
+/**
+ * The plan a place's sheet is about: the one that was tapped (planId), else an old one still waiting for
+ * an answer, else the next one.
+ */
+export function currentPlan(plans, placeId, now, planId) {
   const mine = plans
     .filter((p) => p.placeId === placeId && p.status === 'planned')
     .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '99').localeCompare(b.time ?? '99'));
-  return mine.find((p) => p.date < tonight(now)) ?? mine[0] ?? null;
+  return mine.find((p) => p.id === planId) ?? mine.find((p) => p.date < tonight(now)) ?? mine[0] ?? null;
 }
 
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
