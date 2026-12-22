@@ -10,18 +10,27 @@ const toggle = (prefs, key, value) => (on) => prefs.setFilters({ [key]: on ? val
 export function filterChipRow(ctx, { first = [], search = false } = {}) {
   const { prefs } = ctx;
   const f = prefs.filters;
-  return chipRow([
-    ...first,
-    chip({ label: 'Filter', icon: 'filter', count: sheetCount(f) || undefined, onClick: () => ctx.openFilters() }),
-    chip({ label: 'Both keen', pressed: f.keen === 'both', onToggle: toggle(prefs, 'keen', 'both') }),
-    chip({ label: 'New to us', pressed: f.been === 'new', onToggle: toggle(prefs, 'been', 'new') }),
-    chip({ label: 'Been before', pressed: f.been === 'been', onToggle: toggle(prefs, 'been', 'been') }),
+  // What is set from elsewhere comes straight after Filter, where it can be seen without scrolling.
+  const on = [
+    prefs.fromShortlist.length ? chip({ label: 'From the shortlist', solid: true, icon: 'close', onClick: () => (prefs.fromShortlist = []) }) : null,
     ...filterChips(f, ctx.name, { search }).map((c) =>
       chip({ label: c.label, solid: true, onClick: () => (c.key === 'q' ? prefs.setFilters(c.clear) : ctx.openFilters()) }),
     ),
-    prefs.fromShortlist.length ? chip({ label: 'From the shortlist', solid: true, icon: 'close', onClick: () => (prefs.fromShortlist = []) }) : null,
-    isFiltered(f) ? chip({ label: 'Clear', onClick: () => prefs.clearFilters() }) : null,
+  ].filter(Boolean);
+  const clear = isFiltered(f) ? chip({ label: 'Clear', onClick: () => prefs.clearFilters() }) : null;
+  const row = chipRow([
+    ...first,
+    chip({ label: 'Filter', icon: 'filter', count: sheetCount(f) || undefined, onClick: () => ctx.openFilters() }),
+    ...on,
+    on.length ? clear : null,
+    chip({ label: 'Both keen', pressed: f.keen === 'both', onToggle: toggle(prefs, 'keen', 'both') }),
+    chip({ label: 'New to us', pressed: f.been === 'new', onToggle: toggle(prefs, 'been', 'new') }),
+    chip({ label: 'Been before', pressed: f.been === 'been', onToggle: toggle(prefs, 'been', 'been') }),
+    // With only those three on, Clear waits at the end, so a tap on one does not move it away.
+    on.length ? null : clear,
   ]);
+  row.dataset.on = JSON.stringify(on.map((node) => node.textContent));
+  return row;
 }
 
 /** Everything the row draws from, so it is rebuilt only when it would look different. */

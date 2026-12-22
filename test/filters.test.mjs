@@ -110,7 +110,7 @@ test('the words about a place', () => {
   const { b, ids } = sample();
   const place = (id) => b.db.places.find((p) => p.id === id);
   const status = (id, me = 'a') => placeStatus(b.db, place(id), { now: NOW, name, me });
-  assert.equal(placeMeta(place(ids.sorellina)), 'Khlong Tan, Italian, ฿฿฿');
+  assert.equal(placeMeta(place(ids.sorellina)), 'Khlong Tan, Italian,\u00A0฿฿฿');
   assert.equal(placeMeta(place(ids.thai)), '');
   assert.equal(status(ids.sorellina), 'Both keen');
   assert.equal(status(ids.kaiju), 'Alex is keen');

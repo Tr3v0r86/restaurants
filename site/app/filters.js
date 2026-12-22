@@ -115,7 +115,11 @@ export const countOf = places;
 
 // ---- words ----
 
-export const placeMeta = (place) => [place.area, place.cuisines.join(', '), baht(place.price)].filter(Boolean).join(', ');
+export function placeMeta(place) {
+  const words = [place.area, place.cuisines.join(', ')].filter(Boolean).join(', ');
+  // A no-break space, so the price never stands alone on a line.
+  return [words, baht(place.price)].filter(Boolean).join(',\u00A0');
+}
 
 /** "Tonight", "Tomorrow", "Fri 25 Dec". */
 export function planDay(date, now) {

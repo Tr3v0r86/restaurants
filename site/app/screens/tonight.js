@@ -151,7 +151,8 @@ export function createTonight(ctx) {
       const scrolled = row?.scrollLeft ?? 0;
       const held = row?.contains(document.activeElement) ? [...row.children].indexOf(document.activeElement) : -1;
       mount(chips, filterChipRow(ctx, { search: true, first: [chip({ ...short, onClick: () => ctx.openShortlist() })] }));
-      chips.firstChild.scrollLeft = scrolled;
+      // Back to the start when what is on has changed, so it is in view.
+      chips.firstChild.scrollLeft = row?.dataset.on === chips.firstChild.dataset.on ? scrolled : 0;
       if (held >= 0) chips.firstChild.children[held]?.focus({ preventScroll: true });
     }
     pin(db);

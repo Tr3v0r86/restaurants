@@ -1,6 +1,7 @@
 // node test/e2e-app.mjs [name]. The app shell in a real browser: forgetting a phone, the Android
 // share target, updating from one version to the next, the Add sheet, the winner and the toast.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -168,10 +169,16 @@ async function update(problems) {
   const main = readFileSync(join(root, 'app/main.js'), 'utf8');
   const worker = readFileSync(join(root, 'sw.js'), 'utf8');
   const page = readFileSync(join(root, 'index.html'), 'utf8');
+  const shell = [...worker.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
+  // The worker keeps only files that match its VERSION, so each release is fingerprinted.
   const release = (name, html = page) => {
     writeFileSync(join(root, 'app/main.js'), `${main}\nwindow.build = '${name}';\n`);
-    writeFileSync(join(root, 'sw.js'), worker.replace(/const VERSION = '[^']*'/, `const VERSION = 'test-${name}'`));
     writeFileSync(join(root, 'index.html'), html);
+    const hash = createHash('sha256');
+    for (const path of shell) hash.update(path).update(readFileSync(join(root, path === './' ? 'index.html' : path)));
+    const version = hash.digest('hex').slice(0, 12);
+    writeFileSync(join(root, 'sw.js'), worker.replace(/const VERSION = '[^']*'/, `const VERSION = '${version}'`));
+    return version;
   };
   // First the older page, which has no worker, then this one over it.
   writeFileSync(join(root, 'index.html'), '<!doctype html><title>old</title><p>old page</p>');
@@ -199,7 +206,7 @@ async function update(problems) {
   const versions = () => A.evaluate(async () => (await caches.keys()).filter((k) => k.startsWith('restaurants-shell-')).sort());
   const state = () => A.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).waiting);
 
-  release('B', page.replace('</body>', '<!-- B -->\n</body>'));
+  const newest = release('B', page.replace('</body>', '<!-- B -->\n</body>'));
   await A.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await A.waitForFunction(async () => !!(await navigator.serviceWorker.getRegistration()).waiting);
   await pause(1500);
@@ -226,7 +233,7 @@ async function update(problems) {
   await A.waitForFunction(() => window.build === 'B', null, { timeout: 8000 });
   await pause(2500);
   assert.equal(loads, 1, 'exactly one reload');
-  assert.deepEqual(await versions(), ['restaurants-shell-test-B']);
+  assert.deepEqual(await versions(), [`restaurants-shell-${newest}`]);
   await a.context.close();
   await site.close();
   rmSync(root, { recursive: true, force: true });
@@ -398,11 +405,165 @@ async function look(problems) {
   await site.close();
 }
 
+async function joining(problems) {
+  const site = await serve();
+  const hub = fakeHub();
+  hub.write({ ...hub.db, people: { a: 'Sam', b: 'Alex' } });
+  let down = true;
+  const flaky = { handle: (request) => (down ? null : hub.handle(request)) };
+  const a = await phone(browser, site, { name: 'joining', hub: flaky, problems, height: 780 });
+  a.expected.push(/Failed to load resource/);
+  const A = a.page;
+  const link = `${site.url}#repo=${hub.repo}&token=${hub.token}&me=a`;
+  const stored = () => A.evaluate(() => JSON.parse(localStorage.getItem('restaurants:link:v2')));
+
+  // A new phone whose link cannot be checked shows no list to add to.
+  await A.goto(link);
+  await sees(A.getByRole('button', { name: 'Try again' }));
+  await tab(A, 'Add');
+  await pause(300);
+  assert.equal(await A.locator('dialog.sheet').count(), 0, 'nothing can be added before joining');
+  assert.equal(await A.locator('.hub').filter({ visible: true }).count(), 0, 'the local list is not shown');
+  await shot(A, 'joining-failed');
+  down = false;
+  await click(A, 'Try again');
+  await sees(A.locator('.hub'));
+  assert.equal((await stored()).me, 'a');
+
+  // A double tap on the keen button does not toggle it straight back.
+  await tab(A, 'Places');
+  const keen = A.locator('.view-places .keen-button').first();
+  const was = await keen.getAttribute('aria-pressed');
+  await keen.dblclick();
+  await pause(600);
+  assert.notEqual(await keen.getAttribute('aria-pressed'), was);
+
+  // Changing whose phone it is stays changed after going back through older entries.
+  await A.getByRole('button', { name: /^Settings/ }).filter({ visible: true }).first().click();
+  await top(A).getByText('Alex', { exact: true }).first().click();
+  await top(A).locator('.sheet-close').click();
+  await noSheets(A);
+  await tab(A, 'Tonight');
+  await pause(700);
+  assert.equal((await stored()).me, 'b');
+  assert.ok(A.url().endsWith('&me=b'), A.url());
+  await a.context.close();
+
+  // A phone with places of its own is asked, or told where they went.
+  for (const seededList of [true, false]) {
+    const other = fakeHub();
+    other.write({ ...other.db, seeded: seededList, people: { a: 'Sam', b: 'Alex' } });
+    const b = await phone(browser, site, { name: `own list ${seededList}`, hub: other, problems, height: 780 });
+    const B = b.page;
+    await B.goto(site.url);
+    await tab(B, 'Add');
+    await box(B).fill('Mine One');
+    await click(top(B), 'Add');
+    await sees(heading(B, 'Added Mine One'));
+    await top(B).locator('.sheet-close').click();
+    await noSheets(B);
+    await B.goto(`${site.url}#repo=${other.repo}&token=${other.token}&me=b`);
+    if (seededList) {
+      await sees(heading(B, 'Use the list on this phone?'));
+      await click(top(B), 'Yes, use it');
+      for (let i = 0; i < 40 && !other.db.places.some((p) => p.name === 'Mine One'); i++) await pause(100);
+      assert.ok(other.db.places.some((p) => p.name === 'Mine One'), 'the phone’s list was not brought in');
+    } else {
+      await sees(B.getByText('This is the shared list now. Your old one is in Settings.'));
+      await click(B.locator('.toast'), 'Open');
+      await sees(top(B).getByRole('button', { name: 'Download this phone’s old list' }));
+    }
+    await b.context.close();
+  }
+  await site.close();
+}
+
+/** A finger, which unlike a mouse can be taken from the page for scrolling. */
+async function swipe(page, x, from, to) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x, y }] });
+  await touch('touchStart', from);
+  for (let i = 1; i <= 10; i++) await touch('touchMove', from + ((to - from) * i) / 10);
+  await touch('touchEnd');
+  await cdp.detach();
+}
+
+async function sheets(problems) {
+  const site = await serve();
+  for (const [width, height] of [[390, 780], [360, 740]]) {
+    const a = await open(site, { name: `sheets ${width}`, problems, width, height });
+    const A = a.page;
+    const at = async (selector) => top(A).locator(selector).first().boundingBox();
+
+    await A.locator('.wheel-count').click();
+    await pause(400);
+    const head = await at('.sheet-head');
+    await top(A).locator('.sheet-scroll').evaluate((n) => (n.scrollTop = 300));
+    await pause(100);
+    assert.equal((await at('.sheet-head')).y, head.y, 'the title stays');
+    await shot(A, `sheet-scrolled-${width}`);
+    // Down from further on scrolls back; from the top it closes.
+    await swipe(A, 100, head.y + 50, head.y + 270);
+    await pause(400);
+    assert.equal(await A.locator('dialog.sheet').count(), 1, 'closed while scrolled');
+    await top(A).locator('.sheet-scroll').evaluate((n) => (n.scrollTop = 0));
+    await swipe(A, 100, head.y + 50, head.y + 270);
+    await noSheets(A);
+
+    await tab(A, 'Places');
+    await A.locator('.view-places .row-main').first().click();
+    await pause(400);
+    const plate = await at('.sheet-head');
+    await swipe(A, 100, plate.y + 50, plate.y + 270);
+    await noSheets(A);
+
+    // What a search has set is in view on Tonight.
+    await A.getByPlaceholder('Search places').fill('thai');
+    await tab(A, 'Tonight');
+    await pause(400);
+    for (const name of ['Matching “thai”']) {
+      const chip = await A.locator('.view-tonight .chip', { hasText: name }).boundingBox();
+      assert.ok(chip.x + chip.width <= width, `${name} is off screen at ${width}`);
+    }
+    await shot(A, `chips-${width}`);
+    await click(A.locator('.view-tonight'), 'Clear');
+
+    await tab(A, 'Add');
+    await pause(400);
+    const add = await top(A).locator('.sheet-foot .button').boundingBox();
+    assert.ok(add.y + add.height <= height);
+    await box(A).fill('Somsak Kitchen');
+    await shot(A, `add-${width}`);
+    // With a keyboard up the page is this much shorter.
+    await A.setViewportSize({ width, height: height - 320 });
+    await pause(200);
+    for (const name of ['Add', 'Paste']) {
+      const b = await top(A).getByRole('button', { name, exact: true }).boundingBox();
+      assert.ok(b.y >= 0 && b.y + b.height <= height - 320, `${name} is under the keyboard at ${width}`);
+    }
+    await shot(A, `add-keyboard-${width}`);
+    await a.context.close();
+  }
+
+  // A page that never starts says so, but not at once.
+  const a = await phone(browser, site, { name: 'boot', problems });
+  a.expected.push(/Failed to load resource/);
+  const A = a.page;
+  await A.route('**/app/stats.js', (route) => route.abort());
+  await A.goto(site.url);
+  const note = A.getByText('Still loading. If this stays, reload the page.');
+  assert.equal(await note.isVisible(), false);
+  await note.waitFor({ state: 'visible', timeout: 6000 });
+  await shot(A, 'boot-note');
+  await a.context.close();
+  await site.close();
+}
+
 // ---- running ----
 
 const only = process.argv[2];
 let failed = 0;
-for (const [name, run] of Object.entries({ forget, sharing, update, adding, details, winner, look })) {
+for (const [name, run] of Object.entries({ forget, sharing, update, adding, details, winner, look, joining, sheets })) {
   if (only && name !== only) continue;
   const problems = [];
   try {

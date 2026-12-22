@@ -37,7 +37,7 @@ function download(name, text) {
 }
 
 // What this phone held before it was connected, if it was ever changed.
-function oldList() {
+export function oldList() {
   try {
     const text = localStorage.getItem(KEYS.db);
     return text && JSON.parse(text).seeded === false ? text : null;
@@ -238,7 +238,8 @@ export function openSettings(ctx, { part } = {}) {
   const target = part && parts[part];
   if (target) {
     requestAnimationFrame(() => {
-      sheet.scroll.scrollTop = target.offsetTop - sheet.scroll.offsetTop;
+      // The header stays in place, over the top of what scrolls.
+      sheet.scroll.scrollTop = target.offsetTop - sheet.scroll.offsetTop - sheet.head.offsetHeight;
       focus(target.querySelector('h3'));
     });
   }

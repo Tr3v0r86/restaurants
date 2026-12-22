@@ -126,10 +126,11 @@ export function openAdd(ctx, { text, mode } = {}) {
     sheet.setContent(
       boxWrap,
       h('p', { class: 'quiet small', text: 'You can paste several at once.' }),
-      add.el,
       slow,
       P.button({ label: 'Share straight from Google Maps', kind: 'plain', onClick: () => ctx.openSettings({ part: 'share' }) }),
     );
+    // In the foot it stays above the keyboard.
+    sheet.setFoot(add.el);
     const release = ctx.store.hold();
     const off = ctx.store.subscribe(() => add.paint());
     stop = () => {
@@ -144,6 +145,7 @@ export function openAdd(ctx, { text, mode } = {}) {
 
   function outcome(result) {
     stop();
+    sheet.setFoot();
     const ids = result.added.map((p) => p.id);
     const find = (id) => ctx.db().places.find((p) => p.id === id);
     const nameless = () =>

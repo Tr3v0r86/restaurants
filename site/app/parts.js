@@ -342,6 +342,7 @@ export function placeRow({ place, meta, status, keen = [], been = false, me = 'a
   const markSlot = h('span', { class: 'row-mark' }, placeMark({ id: place.id, ...state }));
   const main = h(onOpen ? 'button' : 'div', { type: onOpen ? 'button' : null, class: 'row-main', onClick: onOpen ? () => onOpen(place) : null }, markSlot, text.el);
   const keenLabel = (name) => `Keen on ${name}`;
+  let tapped = -Infinity; // when the keen button last did something
   const keenButton = onKeen
     ? h(
         'button',
@@ -350,7 +351,10 @@ export function placeRow({ place, meta, status, keen = [], been = false, me = 'a
           class: 'keen-button',
           'aria-pressed': String(state.keen.includes(me)),
           'aria-label': keenLabel(place.name),
-          onClick: () => {
+          onClick: (event) => {
+            // A double tap must not put the mark on and straight off again.
+            if (event.timeStamp - tapped < 500) return;
+            tapped = event.timeStamp;
             const next = !state.keen.includes(me);
             row.update({ keen: next ? [...state.keen, me] : state.keen.filter((p) => p !== me) });
             onKeen(next, place);

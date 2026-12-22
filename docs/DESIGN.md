@@ -330,7 +330,7 @@ export function wheelSlices(items) {
 
 **Top bar** (52 high, all tabs). Left: the tab title in `title`; on Tonight, the wheel count button instead. Right: the people button, 44 high: `fork` icon, "S", 12px gap, `spoon` icon, "A" (first letters, 650). It opens Settings. Accessible name: "Settings. This phone is Sam's." This phone's person has a 2px underline.
 
-**Chips row** (48 high, scrolls sideways, last chip cut off to show there is more). Order: Filter, Both keen, New to us, Been before, then one chip per filter set in the sheet ("Thai or Japanese", "Ari", "฿฿"), then "Clear". Outlined; when on, solid ink with a `check` icon. New to us and Been before switch each other off. The Filter chip shows a count of what the sheet has set: "Filter, 2". Chips use `aria-pressed`.
+**Chips row** (48 high, scrolls sideways, last chip cut off to show there is more). Order: Filter, then "From the shortlist" and one chip per filter set in the sheet or search ("Thai or Japanese", "Ari", "฿฿") with "Clear" after them, then Both keen, New to us, Been before; with none of the former, "Clear" comes last. The row returns to its start when the former change. Outlined; when on, solid ink with a `check` icon. New to us and Been before switch each other off. The Filter chip shows a count of what the sheet has set: "Filter, 2". Chips use `aria-pressed`.
 
 **Place row** (at least 76 high, padding 10 12, 1px `--line` below, on the table, no card).
 - Place mark 56 wide, 12 gap, text, 12 gap, keen button 44 x 44.
@@ -346,7 +346,7 @@ export function wheelSlices(items) {
 
 **Choice rows** (radio or checkbox groups shown as buttons). 48 high, 2px `--edge`; chosen is solid ink with `check` where several can be chosen. Real inputs underneath, visually hidden.
 
-**Sheets.** `<dialog>` opened with `showModal()`. Top edge at least 40px below the top of the screen; the sheet scrolls inside. Close button 44 x 44 top right, 12px in, named "Close". Closes by button, scrim, Escape, the phone's Back button (push one history entry), or dragging the header down by 96px. A form with typed text asks first: "Leave without saving?" with "Keep editing" (primary) and "Leave". Focus returns to what opened it.
+**Sheets.** `<dialog>` opened with `showModal()`. Top edge at least 40px below the top of the screen; the sheet scrolls inside. Close button 44 x 44 top right, 12px in, named "Close". Closes by button, scrim, Escape, the phone's Back button (push one history entry), or dragging the header down by 96px. A sheet without a plate header keeps its title in place while the rest scrolls. A form with typed text asks first: "Leave without saving?" with "Keep editing" (primary) and "Leave". Focus returns to what opened it.
 
 **Toast.** Bottom, 12px above the tab bar, 16px sides, solid ink, 52 high, text left, one text button right in 650 with underline. 6 seconds, longer while focused or touched. One at a time; the newest replaces the last. `role="status"`. In an open sheet it sits 16px above the bottom of the sheet.
 
@@ -670,4 +670,6 @@ Done: title "Alex can join now", text "Send Alex this private link. Anyone who h
 
 **14.13 Covered things.** On Tonight a toast takes its own strip above the tab bar, so it covers no control. While the winner is up, what it covers cannot be focused; the tab bar still can. A sheet's close button sits below the curved top edge on phones and shows its ring only for the keyboard.
 
-**14.14 A new version.** An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo), followed by one reload; otherwise at the next launch.
+**14.14 A new version.** A new one is kept only when all its files match its fingerprint. An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo), followed by one reload; otherwise at the next launch.
+
+**14.15 A link that cannot be checked yet.** A phone with no shared list yet shows the reason in place of the list, with "Try again" and "Use this phone only", and tries again by itself. On joining, a phone with places of its own is asked "Use the list on this phone?" or told "This is the shared list now. Your old one is in Settings."

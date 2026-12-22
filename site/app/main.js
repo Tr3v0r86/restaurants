@@ -22,8 +22,9 @@ import { openPlace } from './screens/place.js';
 import { openPlan } from './screens/plan-form.js';
 import { wentTo } from './screens/went.js';
 import { openReview } from './screens/review.js';
-import { openSettings } from './screens/settings.js';
+import { oldList, openSettings } from './screens/settings.js';
 import { openConnect } from './screens/connect.js';
+import { saveProblem } from './screens/form-kit.js';
 
 const TITLES = { tonight: 'Tonight', places: 'Places', plans: 'Plans', been: 'Been' };
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -76,7 +77,18 @@ let screens = null;
 let refused = null;
 let closeWinner = null;
 let addressLink = null;
+let linkProblem = null; // why a phone with no list yet could not join, said in place of the list
+let opening = null; // the link being checked
+let retryTimer;
 const watchers = new Set();
+
+function rememberForgotten() {
+  try {
+    storage.setItem(FORGOTTEN, '1');
+  } catch {
+    // Without storage nothing is remembered to reconnect with either.
+  }
+}
 
 const db = () => store.getState().db;
 const me = () => store.getState().me;
@@ -116,20 +128,16 @@ const ctx = {
     route.setTab(next);
   },
   openPlace: (id) => openPlace(ctx, id),
-  openAdd: (args = {}) => openAdd(ctx, args),
+  openAdd: (args = {}) => (joining ? null : openAdd(ctx, args)),
   openPlan: (args) => openPlan(ctx, args),
   wentTo: (args) => wentTo(ctx, args),
   openReview: (visitId) => openReview(ctx, visitId),
-  openSettings: (args = {}) => openSettings(ctx, args),
+  openSettings: (args = {}) => (joining ? null : openSettings(ctx, args)),
   openConnect: () => openConnect(ctx),
   forgetPhone() {
     addressLink = null;
     const done = store.forget();
-    try {
-      storage.setItem(FORGOTTEN, '1');
-    } catch {
-      // Without storage nothing is remembered to reconnect with either.
-    }
+    rememberForgotten();
     return done;
   },
   openFilters: () => openFilters(ctx),
@@ -243,15 +251,17 @@ let waitTimer = null;
 let waitShown = '';
 function drawWaiting() {
   const { error, status } = store.getState();
-  const failed = !db() && !joining && error && status !== 'loading';
-  const key = failed ? error.message : `wait ${tab}`;
+  const failed = linkProblem ?? (!db() && !joining && error && status !== 'loading' ? error.message : null);
+  const key = `${tab} ${failed ?? ''}`;
   waitingView.hidden = false;
   if (key === waitShown) return;
   waitShown = key;
   clearTimeout(waitTimer);
   const head = topBar({ title: TITLES[tab] });
   if (failed) {
-    mount(waitingView, head, h('div', { class: 'empty-state' }, h('p', { text: error.message }), button({ label: 'Try again', kind: 'primary', onClick: () => store.refresh() })));
+    const again = button({ label: 'Try again', kind: 'primary', onClick: () => (linkProblem ? openLink(addressLink) : store.refresh()) });
+    const alone = linkProblem ? button({ label: 'Use this phone only', kind: 'plain', onClick: stayLocal }) : null;
+    mount(waitingView, head, h('div', { class: 'empty-state' }, h('p', { role: 'status', text: failed }), again, alone));
     return;
   }
   mount(waitingView, head);
@@ -353,10 +363,12 @@ function showRefused() {
   closeWinner?.();
   refused = createRefused({
     open: async (link) => {
-      await store.connect(link);
+      const first = !stored(KEYS.link);
+      const result = await store.connect(link);
       if (store.getState().status === 'denied') throw Object.assign(new Error(WRONG_LINK), { code: 'denied' });
       keepInAddress();
       hideRefused();
+      joined(result, first);
     },
     local: async () => {
       if (store.getState().mode === 'github') await ctx.forgetPhone();
@@ -369,26 +381,71 @@ function showRefused() {
   refused.querySelector('h1').focus({ preventScroll: true });
 }
 
+// A phone that just joined may hold places of its own: offer them, or say where they went.
+async function joined({ canImport }, first) {
+  if (canImport) {
+    const answer = await ask({ title: 'Use the list on this phone?', primary: 'Yes, use it', other: 'No, use the shared one' });
+    if (answer !== 'primary') return;
+    try {
+      await ctx.act({ type: 'importLocal' });
+    } catch (error) {
+      toast(saveProblem(error));
+    }
+  } else if (first && oldList()) {
+    toast('This is the shared list now. Your old one is in Settings.', { action: { label: 'Open', onClick: () => ctx.openSettings({ part: 'data' }) } });
+  }
+}
+
+function stayLocal() {
+  addressLink = linkProblem = null;
+  joining = false;
+  clearTimeout(retryTimer);
+  // Older entries may hold the link; they must not join later.
+  rememberForgotten();
+  dropFromAddress();
+  render();
+}
+
 async function openLink(link) {
+  if (opening === link) return;
+  opening = link;
   joinLink = null;
+  clearTimeout(retryTimer);
+  const first = !stored(KEYS.link);
+  let result = null;
   try {
-    await store.connect(link);
-    addressLink = null;
+    result = await store.connect(link);
+    if (opening !== link) return;
+    addressLink = linkProblem = null;
     if (store.getState().status === 'denied') showRefused();
     else hideRefused();
   } catch (error) {
+    if (opening !== link) return; // a newer link is being checked
+    linkProblem = null;
     if (['offline', 'busy', 'failed'].includes(error.code)) {
       addressLink = link; // tried again on reconnect
-      toast(error.code === 'offline' ? 'You are offline, so the link cannot be checked yet.' : error.message);
-    } else if (store.getState().mode === 'github' && store.getState().status !== 'denied') {
-      // The list this phone already has still works; keep it.
-      keepInAddress();
-      toast(WRONG_LINK);
-    } else showRefused();
+      const message = error.code === 'offline' ? 'You are offline, so the link cannot be checked yet.' : error.message;
+      // With no list of its own link yet, anything added here would be lost from view on joining.
+      if (first) {
+        linkProblem = message;
+        retryTimer = setTimeout(() => openLink(link), 30_000);
+      } else toast(message);
+    } else {
+      addressLink = null;
+      if (store.getState().mode === 'github' && store.getState().status !== 'denied') {
+        // The list this phone already has still works; keep it.
+        keepInAddress();
+        toast(WRONG_LINK);
+      } else showRefused();
+    }
   } finally {
-    joining = false;
-    render();
+    if (opening === link) {
+      opening = null;
+      joining = !!linkProblem;
+      render();
+    }
   }
+  if (result && !refused) await joined(result, first);
 }
 
 // ---- events ----

@@ -231,6 +231,17 @@ function setHeadSize(heading, title, plate) {
 function dragToClose(el, handles, onClose) {
   for (const handle of handles) {
     if (!handle) continue;
+    // A finger moving down would otherwise be taken for scrolling, and the drag cancelled.
+    let top = 0;
+    handle.addEventListener('touchstart', (event) => (top = event.touches[0].clientY), { passive: true });
+    handle.addEventListener(
+      'touchmove',
+      (event) => {
+        const atTop = !handle.classList.contains('sheet-head') || el.querySelector('.sheet-scroll').scrollTop <= 0;
+        if (atTop && event.cancelable && event.touches[0].clientY > top && matchMedia('(max-width: 719px)').matches) event.preventDefault();
+      },
+      { passive: false },
+    );
     handle.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || !matchMedia('(max-width: 719px)').matches || event.target.closest('button, input, a')) return;
       const scroll = el.querySelector('.sheet-scroll');

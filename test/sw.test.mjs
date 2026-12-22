@@ -37,24 +37,28 @@ test('the shell lists every file the page loads, and nothing missing', () => {
   assert.ok(!listed.some((p) => p.startsWith('js/') || p === 'styles.css'), 'the old page is left to itself');
 });
 
-test('the version is the fingerprint of the shell', () => {
+/** The deployed bytes of a shell file. Line endings differ between checkouts; the deployed files are LF. */
+function deployed(path) {
+  const bytes = readFileSync(new URL(path === './' ? 'index.html' : path, SITE));
+  return /\.(woff2|png)$/.test(path) ? bytes : Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n'));
+}
+
+const fingerprint = (() => {
   const hash = createHash('sha256');
-  for (const path of [...listed].sort()) {
-    const bytes = readFileSync(new URL(path === './' ? 'index.html' : path, SITE));
-    hash.update(path);
-    // Line endings differ between checkouts; the deployed files are LF.
-    hash.update(/\.(woff2|png)$/.test(path) ? bytes : bytes.toString('utf8').replaceAll('\r\n', '\n'));
-  }
-  const expected = hash.digest('hex').slice(0, 12);
-  assert.equal(VERSION, expected, `a shell file changed: set VERSION in site/sw.js to '${expected}'`);
+  for (const path of [...listed].sort()) hash.update(path).update(deployed(path));
+  return hash.digest('hex').slice(0, 12);
+})();
+
+test('the version is the fingerprint of the shell', () => {
+  assert.equal(VERSION, fingerprint, `a shell file changed: set VERSION in site/sw.js to '${fingerprint}'`);
 });
 
 /** Runs sw.js against a fake browser. net maps URL -> body, or throws when offline. */
 function worker({ net = new Map(), online = () => true } = {}) {
   const stores = new Map();
   const handlers = {};
-  const log = { fetched: [], updates: 0, claimed: 0 };
-  const response = (body, ok = true) => ({ ok, body, clone: () => response(body, ok), text: async () => body });
+  const log = { fetched: [], updates: 0, claimed: 0, skipped: 0 };
+  const response = (body, ok = true) => ({ ok, body: String(body), clone: () => response(body, ok), text: async () => String(body), arrayBuffer: async () => new Uint8Array(Buffer.from(body)).buffer });
   const fetch = async (input) => {
     const url = typeof input === 'string' ? input : input.url;
     log.fetched.push(url);
@@ -66,17 +70,13 @@ function worker({ net = new Map(), online = () => true } = {}) {
     const map = stores.get(name);
     return {
       match: async (key) => map.get(typeof key === 'string' ? key : key.url)?.clone(),
-      addAll: async (requests) => {
-        const answers = await Promise.all(requests.map((r) => fetch(r)));
-        if (answers.some((a) => !a.ok)) throw new TypeError('not all there');
-        requests.forEach((r, i) => map.set(r.url, answers[i]));
-      },
+      put: async (key, answer) => void map.set(key, answer),
     };
   };
   const self = {
     location: { href: `${BASE}sw.js` },
     addEventListener: (type, fn) => (handlers[type] = fn),
-    skipWaiting: async () => {},
+    skipWaiting: async () => log.skipped++,
     clients: { claim: async () => log.claimed++ },
     registration: { update: async () => log.updates++ },
   };
@@ -86,7 +86,9 @@ function worker({ net = new Map(), online = () => true } = {}) {
       Object.assign(this, { url, ...init });
     }
   }
-  vm.runInNewContext(source, { self, caches, fetch, Request, URL, AbortController, setTimeout, clearTimeout });
+  // The fingerprint of these files, so that these tests do not turn on VERSION being up to date.
+  const code = source.replace(`const VERSION = '${VERSION}'`, `const VERSION = '${fingerprint}'`);
+  vm.runInNewContext(code, { self, caches, fetch, Request, URL, AbortController, setTimeout, clearTimeout, crypto, Blob, Uint8Array });
 
   const extend = async (type) => {
     let waited;
@@ -101,18 +103,30 @@ function worker({ net = new Map(), online = () => true } = {}) {
   return { log, stores, install: () => extend('install'), activate: () => extend('activate'), request };
 }
 
-const whole = () => new Map(listed.map((path) => [new URL(path, BASE).href, path === './' ? 'page one' : `file ${path}`]));
+const whole = () => new Map(listed.map((path) => [new URL(path, BASE).href, deployed(path)]));
+const held = (path) => String(deployed(path));
 
 test('install holds the whole shell, or nothing is taken over', async () => {
   const sw = worker({ net: whole() });
   await sw.install();
   const [name] = sw.stores.keys();
-  assert.equal(name, `restaurants-shell-${VERSION}`);
+  assert.equal(name, `restaurants-shell-${fingerprint}`);
+  assert.equal(sw.log.skipped, 0, 'an open page keeps its version');
   assert.equal(sw.stores.get(name).size, listed.length);
 
   const short = whole();
   short.delete(`${BASE}app/main.js`);
   await assert.rejects(worker({ net: short }).install());
+});
+
+test('a host still handing out an old file installs nothing', async () => {
+  for (const path of ['./', 'app/main.js']) {
+    const net = whole();
+    net.set(new URL(path, BASE).href, 'the last release');
+    const sw = worker({ net });
+    await assert.rejects(sw.install(), /two versions/);
+    assert.equal(sw.stores.size, 0);
+  }
 });
 
 test('activating drops only its own old versions', async () => {
@@ -121,7 +135,7 @@ test('activating drops only its own old versions', async () => {
   sw.stores.set('main-site-cache', new Map());
   await sw.install();
   await sw.activate();
-  assert.deepEqual([...sw.stores.keys()].sort(), ['main-site-cache', `restaurants-shell-${VERSION}`].sort());
+  assert.deepEqual([...sw.stores.keys()].sort(), ['main-site-cache', `restaurants-shell-${fingerprint}`].sort());
   assert.equal(sw.log.claimed, 1);
 });
 
@@ -153,14 +167,14 @@ test('the page is from the network first, and from the shell when offline', asyn
 
   // A share target's query and the private link's hash do not stop it being the page.
   const answer = await sw.request(`${BASE}?text=Sam#repo=o/r`, { mode: 'navigate' });
-  assert.equal(answer.body, 'page one');
+  assert.equal(answer.body, held('./'));
   assert.equal(sw.log.fetched.length, 1);
 
   up = false;
-  assert.equal((await sw.request(BASE, { mode: 'navigate' })).body, 'page one');
-  assert.equal((await sw.request(`${BASE}index.html`, { mode: 'navigate' })).body, 'page one');
-  assert.equal((await sw.request(`${BASE}app/main.js`)).body, 'file app/main.js');
-  assert.equal((await sw.request(`${BASE}restaurants.json`)).body, 'file restaurants.json');
+  assert.equal((await sw.request(BASE, { mode: 'navigate' })).body, held('./'));
+  assert.equal((await sw.request(`${BASE}index.html`, { mode: 'navigate' })).body, held('./'));
+  assert.equal((await sw.request(`${BASE}app/main.js`)).body, held('app/main.js'));
+  assert.equal((await sw.request(`${BASE}restaurants.json`)).body, held('restaurants.json'));
 });
 
 test('a newer page is not mixed with older files', async () => {
@@ -169,7 +183,7 @@ test('a newer page is not mixed with older files', async () => {
   await sw.install();
   net.set(BASE, 'page two');
   net.set(`${BASE}app/main.js`, 'new main');
-  assert.equal((await sw.request(BASE, { mode: 'navigate' })).body, 'page one');
-  assert.equal((await sw.request(`${BASE}app/main.js`)).body, 'file app/main.js');
+  assert.equal((await sw.request(BASE, { mode: 'navigate' })).body, held('./'));
+  assert.equal((await sw.request(`${BASE}app/main.js`)).body, held('app/main.js'));
   assert.equal(sw.log.updates, 1);
 });

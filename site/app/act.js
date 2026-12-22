@@ -21,6 +21,8 @@ export function toastFor(action, result, before, now) {
     if (!old) return {};
     const back = Object.fromEntries(Object.keys(action.changes).map((key) => [key, old[key]]));
     const undo = { type: 'editPlan', id: result.id, rev: result.rev, changes: back };
+    // A second tap on the same change: its Undo would only "restore" what the first had done.
+    if (action.changes.status && action.changes.status === old.status) return {};
     if (action.changes.status === 'cancelled') return { toast: 'Plan removed', undo };
     if (action.changes.status) return {};
     return result.rev === old.rev ? {} : { toast: plannedFor(result.date, now), undo };

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="robots" content="noindex">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
@@ -22,7 +22,8 @@
   <script type="module" src="./app/main.js"></script>
 </head>
 <body>
-  <div id="app"></div>
+  <!-- main.js replaces this when it starts; it shows only if that takes seconds or never happens. -->
+  <div id="app"><p class="page boot-note">Still loading. If this stays, reload the page.</p></div>
   <noscript><p class="page">This page needs JavaScript.</p></noscript>
 </body>
 </html>

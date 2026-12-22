@@ -25,7 +25,6 @@ function worker({ windows = 1 } = {}) {
   const log = { fetched: [], skipped: 0, kept: [] };
   const cache = {
     match: async () => undefined,
-    addAll: async () => {},
     put: async (key, response) => log.kept.push([key, response.body]),
   };
   const self = {
@@ -72,8 +71,6 @@ function worker({ windows = 1 } = {}) {
 
 test('a new worker waits until the only window asks', async () => {
   const one = worker();
-  await one.extend('install');
-  assert.equal(one.log.skipped, 0);
   await one.extend('message', { data: 'activate' });
   assert.equal(one.log.skipped, 1);
   const two = worker({ windows: 2 });

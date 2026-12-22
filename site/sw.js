@@ -78,9 +78,22 @@ const files = new Set(SHELL.map((path) => new URL(path, scope).href));
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      const cache = await caches.open(CACHE);
       // Past the browser's own cache, so one version is never made of two.
-      await cache.addAll([...files].map((url) => new Request(url, { cache: 'reload' })));
+      const got = await Promise.all(
+        [...SHELL].sort().map(async (path) => {
+          const url = new URL(path, scope).href;
+          const answer = await fetch(new Request(url, { cache: 'reload' }));
+          if (!answer.ok) throw new Error(`no ${path}`);
+          return { path, url, answer, bytes: await answer.clone().arrayBuffer() };
+        }),
+      );
+      // The host may still be handing out some files of the last version: keep only the set VERSION names.
+      const whole = await new Blob(got.flatMap((f) => [f.path, f.bytes])).arrayBuffer();
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', whole));
+      const print = [...hash].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 12);
+      if (print !== VERSION) throw new Error('files of two versions');
+      const cache = await caches.open(CACHE);
+      await Promise.all(got.map((f) => cache.put(f.url, f.answer)));
       // No skipWaiting: an open page keeps the version it started with until it says it is idle.
     })(),
   );

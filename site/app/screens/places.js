@@ -97,7 +97,8 @@ export function createPlaces(ctx) {
       const scrolled = old?.scrollLeft ?? 0;
       const held = old?.contains(document.activeElement) ? [...old.children].indexOf(document.activeElement) : -1;
       mount(chips, filterChipRow(ctx));
-      chips.firstChild.scrollLeft = scrolled;
+      // Back to the start when what is on has changed, so it is in view.
+      chips.firstChild.scrollLeft = old?.dataset.on === chips.firstChild.dataset.on ? scrolled : 0;
       if (held >= 0) chips.firstChild.children[held]?.focus({ preventScroll: true });
     }
     const all = db.places.filter((p) => !p.removedAt);
