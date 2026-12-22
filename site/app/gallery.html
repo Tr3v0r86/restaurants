@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#DDEBF0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F1D24" media="(prefers-color-scheme: dark)">
+  <title>Parts gallery</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/hanken.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./styles.css">
+  <style>
+    .gallery { padding: 16px 0 120px; max-width: 760px; margin: 0 auto; }
+    .gallery > section { padding: 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+    .gallery > section.flush { padding-inline: 0; }
+    .gallery > section.flush > h2 { padding-inline: 16px; }
+    .gallery h2 { font-size: 1.0625rem; }
+    .wrap { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .stagebox { display: flex; flex-direction: column; height: 480px; max-width: 390px; width: 100%; border: 1px dashed var(--line); }
+    .board { background: var(--board); padding: 12px; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // Development page only: not linked from the app. ?view=tonight|pinned|winner|place|review|filter|places|empty|one|wheels
+    import { h, mount } from './dom.js';
+    import { ICONS, icon } from './icons.js';
+    import { finishMark, placeColour, placeMark, ratingBadge, ratingInput, ratingPlate } from './mark.js';
+    import { ask, openSheet } from './sheet.js';
+    import { toast } from './toast.js';
+    import { createWheel } from './wheel.js';
+    import * as P from './parts.js';
+
+    const view = new URLSearchParams(location.search).get('view') ?? 'gallery';
+    const places = [
+      ['b158a08b-7625-4654-b0ab-2c30b03f24ce', 'the sparrow', 'Phra Khanong, French, ฿฿฿'],
+      ['02f6a507-5fc4-49d7-9d0a-ae288ea6f60a', 'Kaiju', 'Khlong Tan Nuea, Japanese, ฿฿'],
+      ['b3078a1c-f9b9-4cba-b7f1-f9b44e62a760', 'Sorellina', 'Khlong Tan, Italian, ฿฿฿'],
+      ['e067e167-d673-4f06-809a-63a2939b5008', 'Rangoon Tea House Bangkok', 'Phra Khanong, Burmese, ฿฿'],
+      ['a5c1c025-b584-4db1-8748-c64cf8d9944f', 'saphan 55', ''],
+      ['5d5ccf02-3f16-40ad-8621-7eac29305665', 'pizza masallia food truck on 49', 'Pizza, ฿'],
+      ['7009b85c-fc05-458e-a4ce-8501ee508fd6', 'Somsak', 'Phra Khanong Nuea, Thai, ฿'],
+      ['bbc68e6b-c1cc-4adc-a43a-0b71b9fbf0b2', 'chez Papa', 'French'],
+      ['db2fec6a-47b9-4401-8c56-d98f87875454', 'Toritaro bangkok', 'Khlong Tan Nuea, Japanese, ฿฿'],
+    ].map(([id, name, meta]) => ({ id, name, meta }));
+    const LONG = { id: 'long-1', name: 'The Extremely Long Named Noodle and Dumpling House of Ekamai', meta: 'Ekamai, Chinese' };
+    const THAI = { id: 'thai-1', name: 'ก๋วยเตี๋ยวเนื้อตุ๋นที่นี่อร่อยที่สุด', meta: 'Thai, ฿' };
+    const many = (n) => Array.from({ length: n }, (_, i) => (i < places.length ? places[i] : { id: `extra-${i}`, name: `Sample place ${i + 1}` }));
+    const sorellina = places[2];
+
+    const people = () => P.peopleButton({ a: 'Sam', b: 'Alex', me: 'a', onClick: () => toast('Settings') });
+    const rows = () => [
+      P.placeRow({ place: places[0], meta: places[0].meta, status: 'Planned tonight, 19:30', keen: ['a', 'b'], onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: sorellina, meta: sorellina.meta, status: 'Been twice, Sam 5, Alex 4', been: true, keen: ['a'], onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: places[1], meta: places[1].meta, status: 'Sam is keen', keen: ['a'], onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: places[3], meta: places[3].meta, status: 'Alex is keen', keen: ['b'], onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: places[4], meta: '', status: 'Add details', onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: LONG, meta: LONG.meta, status: 'Both keen', keen: ['a', 'b'], onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: THAI, meta: THAI.meta, status: '', onOpen: openPlace, onKeen() {} }),
+      P.placeRow({ place: { id: 'pending', name: '' }, meta: 'Added just now', pending: true, onOpen: openPlace, onKeen() {} }),
+    ];
+
+    function openPlace(place = sorellina) {
+      const sheet = openSheet({
+        title: place.name,
+        plate: { id: place.id, meta: place.meta },
+        content: [
+          h('div', { class: 'stack' },
+            P.button({ label: 'Plan it', kind: 'primary', icon: 'calendar', onClick: openReview }),
+            P.buttonRow(P.button({ label: 'Directions', icon: 'directions' }), P.button({ label: 'We went', icon: 'check', onClick: openReview }))),
+          h('div', { class: 'link-row' },
+            P.button({ label: 'Maps', icon: 'map', small: true, href: 'https://maps.google.com/' }),
+            P.button({ label: 'Call', icon: 'phone', small: true, href: 'tel:000' }),
+            P.button({ label: 'Book', icon: 'link', small: true, href: 'https://example.com/' })),
+          P.section('Who is keen', P.keenHalves({ a: 'Sam', b: 'Alex', me: 'a', keen: ['b'], onToggle() {} })),
+          P.section('Plan',
+            h('p', { class: 'date', text: 'Friday 25 December, 19:30' }),
+            h('p', { text: 'Booked by Alex' }),
+            h('div', { class: 'link-row' }, P.button({ label: 'Add to calendar', small: true }), P.button({ label: 'Share', small: true }), P.button({ label: 'Change', small: true }))),
+          P.section('Details', h('p', { text: '7 Soi Sukhumvit 34, Khlong Tan, Khlong Toei, Bangkok 10110' }), h('p', { class: 'quiet', text: 'Date night' })),
+          P.section('Visits', visit()),
+          h('div', { class: 'stack' },
+            P.button({ label: 'Edit place', kind: 'plain', icon: 'edit' }),
+            P.button({ label: 'Remove from the list', kind: 'problem', icon: 'remove', onClick: () => ask({ title: `Remove ${place.name} and its 2 visits from view?`, primary: 'Keep it', other: 'Remove' }) }),
+            h('p', { class: 'quiet small center', text: 'Added by Sam, 22 December' })),
+        ],
+      });
+      return sheet;
+    }
+
+    function visit() {
+      const column = (person, name, value, extra) =>
+        h('div', { class: 'visit-col' },
+          h('p', { class: 'visit-who' }, h('span', null, icon(person, { size: 20 }), name), value ? ratingBadge({ value, colour: placeColour(sorellina.id) }) : null),
+          extra);
+      return h('article', { class: 'visit' },
+        h('button', { type: 'button', class: 'visit-head' }, placeMark({ id: sorellina.id, been: true }),
+          h('span', { class: 'row-text' }, h('span', { class: 'row-name', text: sorellina.name }), h('span', { class: 'visit-date', text: 'Fri 25 Dec, ฿2,400' }))),
+        h('div', { class: 'visit-cols' },
+          column('fork', 'Sam', 5, [h('p', { text: 'Worth the wait.' }), h('p', { text: 'Order again: cacio e pepe' }), h('p', { class: 'small', text: 'Would go back' })]),
+          column('spoon', 'Alex', 3, [h('p', { text: 'Loud on a Friday.' }), h('p', { class: 'small', text: 'Might go back' })])),
+        h('p', { class: 'verdict', text: 'You disagree on this one' }));
+    }
+
+    function openReview() {
+      let typed = false;
+      const rating = ratingInput({ colour: placeColour(sorellina.id) });
+      const note = P.field({ label: 'What do we order again?', optional: true, onInput: () => (typed = true) });
+      const save = P.button({ label: 'Save review', kind: 'primary', onClick: () => { P.setWorking(save, true); setTimeout(() => { P.setWorking(save, false); sheet.close(); toast('Review saved'); }, 700); } });
+      const sheet = openSheet({
+        title: `How was ${sorellina.name}?`,
+        isDirty: () => typed,
+        content: [
+          h('p', { class: 'quiet' }, "Sam's review, Friday 25 December ", P.button({ label: 'Change date', kind: 'plain', small: true })),
+          rating.el,
+          P.choiceRow({ legend: 'Go back? (optional)', options: ['Yes', 'Maybe', 'No'], clearable: true }).el,
+          note.el,
+          P.field({ label: 'Anything to remember?', optional: true, maxLength: 200, onInput: () => (typed = true) }).el,
+          P.field({ label: 'What did it cost, for both?', optional: true, prefix: '฿', attrs: { inputmode: 'numeric' } }).el,
+          h('div', { class: 'stack' }, save, P.button({ label: 'Later', kind: 'plain', onClick: () => sheet.requestClose() })),
+        ],
+      });
+    }
+
+    function openFilter() {
+      openSheet({
+        title: 'Filter',
+        content: [
+          P.chipGroup({ legend: 'Who is keen', options: ['Both', 'Sam', 'Alex'], value: 'Both' }).el,
+          P.chipGroup({ legend: 'Area', multiple: true, value: ['Khlong Tan Nuea'], options: [{ value: 'Khlong Tan Nuea', label: 'Khlong Tan Nuea', count: 3 }, { value: 'Phra Khanong', label: 'Phra Khanong', count: 2 }] }).el,
+          P.chipGroup({ legend: 'Cuisine', multiple: true, options: ['Japanese', 'Thai', 'French', 'Italian', 'Burmese', 'Pizza'], note: '4 places have no cuisine yet and are left out.' }).el,
+          P.chipGroup({ legend: 'Price each', multiple: true, value: ['2'], options: [['1', '฿', 'under 300'], ['2', '฿฿', '300 to 700'], ['3', '฿฿฿', '700 to 1,500'], ['4', '฿฿฿฿', 'over 1,500']].map(([value, label, hint]) => ({ value, label, hint })) }).el,
+        ],
+        foot: [P.button({ label: 'Clear all', kind: 'plain' }), P.button({ label: 'Show 6 places', kind: 'primary' })],
+      });
+    }
+
+    const chips = () => P.chipRow([
+      P.chip({ label: 'Shortlist', onClick: () => toast('Shortlist') }),
+      P.chip({ label: 'Filter', icon: 'filter', onClick: openFilter }),
+      P.chip({ label: 'Both keen', onToggle() {} }),
+      P.chip({ label: 'New to us', onToggle() {} }),
+      P.chip({ label: 'Been before', pressed: true, onToggle() {} }),
+      P.chip({ label: 'Thai or Japanese', solid: true, onClick() {} }),
+    ]);
+
+    function showWinner(wheel, place) {
+      const full = places.find((p) => p.id === place.id) ?? place;
+      const shell = document.querySelector('.main') ?? document.body;
+      const win = P.openWinner({
+        host: shell,
+        place,
+        meta: full.meta?.replace(/^[^,]+, /, '') ? full.meta : 'Phra Khanong, Burmese, ฿฿',
+        keenLine: 'You are both keen',
+        lines: ['Last here 12 November. Sam 5, Alex 4.', 'Order again: cacio e pepe'],
+        primary: P.button({ label: 'Go here tonight', kind: 'primary', onClick: () => { win.close(200); toast('Planned for tonight', { action: { label: 'Undo', onClick() {} } }); } }),
+        pair: [P.button({ label: 'Directions', icon: 'directions' }), P.button({ label: 'Plan it', icon: 'calendar' })],
+        plain: P.button({ label: 'Not tonight, spin again', kind: 'plain', onClick: () => { win.close(200); wheel?.spin(); } }),
+        people: people(),
+        pointerY: wheel?.pointerY(),
+        returnFocus: wheel?.hub,
+      });
+      return win;
+    }
+
+    function tonight({ pinned = false, list = places } = {}) {
+      const tabs = P.tabBar({ current: 'tonight', onAdd: openFilter, people: people(), onSelect: (id) => (location.search = id === 'places' ? '?view=places' : '?view=tonight') });
+      tabs.setDot('plans', true, '1 needs an answer');
+      const shell = P.appShell({ tabs });
+      document.body.append(shell.el);
+      const wheel = createWheel({ onResult: (place) => showWinner(wheel, place) });
+      const pin = pinned
+        ? h('div', { class: 'pinned' },
+            h('button', { type: 'button', class: 'pinned-main', onClick: () => openPlace() }, placeMark({ id: places[1].id, keen: ['a', 'b'] }),
+              h('span', { class: 'row-text' }, h('span', { class: 'row-name', text: places[1].name }), h('span', { text: 'Tonight, 19:30, booked' }))),
+            P.button({ label: 'Go', icon: 'directions', small: true }))
+        : null;
+      shell.main.append(h('div', { class: ['view', 'view-tonight', pinned && 'has-pinned'] },
+        P.topBar({ left: P.wheelCount({ text: `${list.length} places on the wheel`, onClick() {} }), people: people() }),
+        chips(), pin, wheel.el));
+      shell.panelRest.append(h('div', { class: 'sheet-head' }, h('h2', { class: 'sheet-title', text: 'On the wheel' })),
+        h('p', { class: 'page quiet', text: `${list.length} of ${list.length} places.` }),
+        P.rowList(list.map((p) => P.checkRow({ place: p, meta: p.meta, checked: true }))));
+      wheel.setPlaces(list);
+      wheel.setReadout({ title: 'Where tonight?', text: 'Push the wheel or tap Spin.' });
+      return wheel;
+    }
+
+    function placesPage() {
+      const tabs = P.tabBar({ current: 'places', people: people() });
+      const shell = P.appShell({ tabs });
+      document.body.append(shell.el);
+      shell.main.append(h('div', { class: 'view' },
+        P.topBar({ title: 'Places', people: people() }),
+        h('div', { class: 'places-tools' }, h('div', { class: 'search' }, P.field({ label: 'Search places', hideLabel: true, placeholder: 'Search places', type: 'search', icon: 'search', clearable: true }).el),
+        h('div', { class: 'sticky' }, chips())),
+        h('div', { class: 'count-line' }, h('span', { text: '4 of 9 places' }), P.button({ label: 'Clear', kind: 'plain', small: true })),
+        P.rowList(rows()),
+        h('p', { class: 'list-note' }, 'This list is only on this phone.', P.button({ label: 'Share it with someone', kind: 'plain', small: true }))));
+      shell.panelRest.append(h('p', { class: 'empty-state quiet', text: 'Pick a place to see it here.' }));
+    }
+
+    function gallery() {
+      const part = (title, ...children) => h('section', null, h('h2', { text: title }), children);
+      const flush = (title, ...children) => h('section', { class: 'flush' }, h('h2', { text: title }), children);
+      const wheelBox = (list, title) => {
+        const wheel = createWheel({ onResult: (p) => toast(`It's ${p.name}`) });
+        wheel.setPlaces(list);
+        wheel.setReadout({ title, small: true });
+        return h('div', { class: 'stagebox' }, wheel.el);
+      };
+      const disabled = P.button({ label: 'Save', kind: 'primary', disabled: true });
+      const working = P.button({ label: 'Add 3 places', kind: 'primary' });
+      const bad = P.field({ label: 'Name', value: '' });
+      bad.setError('A place needs a name.');
+      const finishing = finishMark({ id: sorellina.id });
+      const root = h('div', { class: 'gallery' },
+        part('Type', h('p', { class: 'title', text: 'Where tonight?' }), h('p', { class: 'date', text: 'Friday 25 December, 19:30' }), h('p', { class: 'title', lang: 'th', text: THAI.name }), h('p', { class: 'title', text: LONG.name })),
+        part('Views', h('div', { class: 'wrap' }, ['tonight', 'pinned', 'winner', 'place', 'review', 'filter', 'places', 'empty', 'one'].map((v) => h('a', { href: `?view=${v}`, text: v })))),
+        part('Icons', h('div', { class: 'wrap' }, Object.keys(ICONS).map((n) => h('span', { title: n }, icon(n))))),
+        part('Place mark: bare, fork, spoon, both, finished', h('div', { class: 'wrap' },
+          [{}, { keen: ['a'] }, { keen: ['b'] }, { keen: ['a', 'b'] }, { been: true }].map((m) => placeMark({ id: sorellina.id, ...m }))),
+          h('div', { class: 'wrap' }, places.slice(0, 7).map((p) => placeMark({ id: p.id, keen: ['a', 'b'] })))),
+        part('Rating', ratingInput({ value: 4, colour: 0 }).el, ratingInput({ colour: 3 }).el, h('div', { class: 'wrap' }, [1, 2, 3, 4, 5].map((v) => ratingBadge({ value: v, colour: v % 6 }))), ratingPlate({ value: 2, colour: 4, size: 96 })),
+        part('Buttons',
+          P.button({ label: 'Go here tonight', kind: 'primary' }),
+          P.buttonRow(P.button({ label: 'Directions', icon: 'directions' }), P.button({ label: 'Plan it', icon: 'calendar' })),
+          P.buttonRow(P.button({ label: 'Maps', icon: 'map', small: true }), P.button({ label: 'Call', icon: 'phone', small: true }), P.button({ label: 'Book', icon: 'link', small: true })),
+          P.button({ label: 'Not tonight, spin again', kind: 'plain' }),
+          P.button({ label: 'Remove from the list', kind: 'problem', icon: 'remove' }),
+          P.withReason(disabled, 'You are offline. Your text is safe here.'),
+          working),
+        flush('Chips', chips()),
+        part('Choices', P.choiceRow({ legend: 'Day', options: ['Tonight', 'Tomorrow', 'Saturday'], value: 'Tonight' }).el,
+          P.choiceRow({ legend: 'Occasion', multiple: true, options: ['Brunch', 'Late night'], value: ['Brunch'] }).el,
+          P.chipGroup({ legend: 'Price each', value: '2', options: [{ value: '1', label: '฿', hint: 'under 300' }, { value: '2', label: '฿฿', hint: '300 to 700' }] }).el,
+          P.checkbox({ label: 'Booked', checked: true }).el),
+        part('Fields', h('div', { class: 'board stack' },
+          P.field({ label: 'Note', optional: true, multiline: true, placeholder: 'Table outside, bring cash' }).el,
+          bad.el,
+          P.field({ label: 'Cost', prefix: '฿', value: '1800' }).el,
+          P.field({ label: 'Search', hideLabel: true, icon: 'search', clearable: true, value: 'thai' }).el,
+          P.formError('Not saved. You are offline.'))),
+        flush('Rows', P.rowList(rows())),
+        flush('Check rows', P.rowList([P.checkRow({ place: places[0], meta: places[0].meta, checked: true }), P.checkRow({ place: places[1], meta: places[1].meta, status: 'Not tonight' }), P.checkRow({ place: places[2], meta: places[2].meta, disabled: true, status: 'Three is the limit.' })])),
+        flush('Banners', P.offlineBanner(), P.staleBanner({ when: '18:42' }), P.deadKeyBanner({ other: 'Alex' })),
+        flush('Bars', P.topBar({ title: 'Places', people: people() })),
+        part('Keen halves', P.keenHalves({ a: 'Sam', b: 'Alex', me: 'a', keen: ['a'] }), P.keenHalves({ a: 'Sam', b: 'Alex', me: 'b', keen: [] })),
+        flush('Visit', visit()),
+        flush('Stats', P.statList([{ label: 'Places tried', value: 23 }, { label: 'Average spend, for two', value: '฿1,850' }, { label: 'Top rated', value: 'Sorellina, 4.5', onClick() {} }, { label: 'Where you disagree most', value: 'Kaiju, 5 and 2' }])),
+        part('Empty state', P.emptyState({ mark: placeMark({ id: 'x', colour: 0, keen: ['a', 'b'], size: 112 }), title: 'No places yet', text: 'Paste a Google Maps link or just type a name.', actions: P.button({ label: 'Add places', kind: 'primary' }) })),
+        part('Who', h('div', { class: 'who' }, P.personTile({ person: 'a', name: 'Sam' }), P.personTile({ person: 'b', name: 'Alex' }))),
+        part('Finish', finishing.el, P.buttonRow(P.button({ label: 'Play', onClick: () => finishing.play() }), P.button({ label: 'Fail', onClick: () => finishing.part() }))),
+        part('Sheets and toast', P.buttonRow(P.button({ label: 'Place', onClick: () => openPlace() }), P.button({ label: 'Review', onClick: openReview }), P.button({ label: 'Filter', onClick: openFilter })),
+          P.button({ label: 'Toast', onClick: () => toast('Removed Sorellina', { action: { label: 'Undo' } }) })),
+        part('Wheel: 0, 1, 2, 3, 7, 9', ...[0, 1, 2, 3, 7, 9].map((n) => wheelBox(places.slice(0, n), `${n} places`))),
+        part('Wheel: 24, 40, 60, long and Thai', ...[24, 40, 60].map((n) => wheelBox(many(n), `${n} places`)), wheelBox([LONG, THAI, ...places.slice(0, 5)], LONG.name), wheelBox([THAI, ...places.slice(0, 7)], THAI.name)));
+      document.body.append(root);
+      P.setWorking(working, true, 'Adding 3 places');
+    }
+
+    if (view === 'gallery') gallery();
+    else if (view === 'places') placesPage();
+    else {
+      const wheel = tonight({ pinned: view === 'pinned', list: view === 'empty' ? [] : view === 'one' ? places.slice(2, 3) : places });
+      if (view === 'empty') wheel.setReadout({ title: 'Nothing matches', text: 'No place fits all of these filters.', action: P.button({ label: 'Clear filters' }) });
+      if (view === 'one') wheel.setReadout({ title: 'Sorellina', text: 'The only one left.' });
+      if (view === 'winner') setTimeout(() => showWinner(wheel, places[3]), 100);
+      if (view === 'place') openPlace();
+      if (view === 'review') openReview();
+      if (view === 'filter') openFilter();
+    }
+  </script>
+</body>
+</html>
