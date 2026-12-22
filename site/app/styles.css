@@ -571,6 +571,9 @@ dialog .toast { position: absolute; left: 16px; right: 16px; bottom: calc(16px +
 .empty-state > .mark { margin-bottom: 8px; }
 .empty-state > .stack { align-self: stretch; width: 100%; max-width: 20rem; margin: 8px auto 0; }
 
+/* Search and chips: one line at 1080 and up; below that the wrapper vanishes so the chips can stick. */
+@media (max-width: 1079px) { .places-tools { display: contents; } }
+
 /* ---- add ---- */
 .paste-box { position: relative; }
 .paste-box textarea { min-height: 10rem; }
@@ -668,11 +671,13 @@ dialog .toast { position: absolute; left: 16px; right: 16px; bottom: calc(16px +
   .places-tools { display: flex; align-items: center; }
   .places-tools > .search { flex: 0 0 15rem; }
   .places-tools .chip-row { flex-wrap: nowrap; overflow-x: auto; }
-  .places-tools > .chip-row { flex: 1; min-width: 0; }
+  .places-tools > :not(.search) { flex: 1; min-width: 0; }
+
 }
 
 /* ---- short landscape ---- */
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 1079px) {
+  .main { max-width: none; }
   .chip-row { flex-wrap: nowrap; overflow-x: auto; }
   .readout-title { font-size: 2.25rem; }
 }
