@@ -475,6 +475,36 @@ async function joining(problems) {
     }
     await b.context.close();
   }
+
+  // "Use this phone only" while a check is still running: its late answer changes nothing.
+  for (const late of ['success', 'failure']) {
+    const other = fakeHub();
+    let answer = null; // none: the check fails at once
+    let asked = 0;
+    const slow = { handle: async (request) => (asked++, (await answer) ? other.handle(request) : null) };
+    const c = await phone(browser, site, { name: `late ${late}`, hub: slow, problems, height: 780 });
+    c.expected.push(/Failed to load resource/);
+    const C = c.page;
+    await C.goto(`${site.url}#repo=${other.repo}&token=${other.token}&me=a`);
+    await sees(C.getByRole('button', { name: 'Try again' }));
+    let release;
+    answer = new Promise((done) => (release = done));
+    await click(C, 'Try again');
+    await sees(C.getByRole('button', { name: 'Checking' }));
+    await click(C, 'Use this phone only');
+    await sees(C.locator('.hub'));
+    release(late === 'success');
+    await pause(700);
+    assert.equal(await C.evaluate(() => localStorage.getItem('restaurants:link:v2')), null, `late ${late}: joined anyway`);
+    assert.ok(!C.url().includes('token='), `late ${late}: ${C.url()}`);
+    assert.equal(await C.getByRole('button', { name: 'Try again' }).count(), 0, `late ${late}: the failure screen is back`);
+    await sees(C.locator('.hub'));
+    const before = asked;
+    await C.evaluate(() => window.dispatchEvent(new Event('online')));
+    await pause(500);
+    assert.equal(asked, before, `late ${late}: the link is tried again`);
+    await c.context.close();
+  }
   await site.close();
 }
 

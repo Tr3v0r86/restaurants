@@ -87,6 +87,7 @@ Matching, live places first and then removed: same `googlePlaceId`; same normali
 - `getState()` also carries `error` (`{code, message}` or null) and `repo`. `db` is null until something has loaded. Subscribers are not told when only `lastSync` moves.
 - `subscribe(fn)` returns an unsubscribe function; `startAuto()` returns a stop function.
 - `connect({repo, token, me})` resolves to `{canImport}`; a failure throws and leaves the phone as it was (nothing is cached until write access is proven). A later `connect` or `forget()` makes an unfinished one throw `failed`. `connect({me})` alone changes who is using this phone. The same link again writes nothing.
+- `cancelConnect()` makes an unfinished `connect` throw when its answer comes (`failed` if the answer was good), with nothing written on this phone.
 - `store.js` exports `parseLink(hash)` for the private link. The page calls `connect` with it; if that fails offline, the page tries again on reconnect.
 - `forget()` clears token, cache, drafts and `me`. The phone-only list stays; a damaged one is cleared.
 - Never put the token in a draft.

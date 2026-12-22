@@ -136,7 +136,7 @@ export function createStore({
   let holds = 0;
   let held = null;
   let firstLoad;
-  let attempts = 0; // rises with each connect and forget; an older connect gives up
+  let attempts = 0; // rises with each connect, cancelConnect and forget; an older connect gives up
   const unsure = new Map(); // who, where and what -> the action sent, while its save is unconfirmed
   const listeners = new Set();
   const lookupSince = new Map(); // when each pending lookup was first seen
@@ -486,6 +486,7 @@ export function createStore({
     dispatch,
     refresh,
     connect,
+    cancelConnect: () => void attempts++,
     forget,
     privateLink,
     startAuto,

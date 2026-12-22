@@ -7,7 +7,7 @@ import { didYouGo, formatDate, msUntilNextDay, clockTime, today } from './dates.
 import { h, mount } from './dom.js';
 import { onSheetsChange, sheetsOpen, ask } from './sheet.js';
 import { toast } from './toast.js';
-import { appShell, banner, button, deadKeyBanner, offlineBanner, peopleButton, staleBanner, tabBar, topBar } from './parts.js';
+import { appShell, banner, button, deadKeyBanner, offlineBanner, peopleButton, setWorking, staleBanner, tabBar, topBar } from './parts.js';
 import { createTonight } from './screens/tonight.js';
 import { createPlaces } from './screens/places.js';
 import { createPlans } from './screens/plans.js';
@@ -135,6 +135,7 @@ const ctx = {
   openSettings: (args = {}) => (joining ? null : openSettings(ctx, args)),
   openConnect: () => openConnect(ctx),
   forgetPhone() {
+    cancelCheck();
     addressLink = null;
     const done = store.forget();
     rememberForgotten();
@@ -249,19 +250,28 @@ function drawBanner() {
 
 let waitTimer = null;
 let waitShown = '';
+let againButton = null; // on the failed-join screen
 function drawWaiting() {
   const { error, status } = store.getState();
   const failed = linkProblem ?? (!db() && !joining && error && status !== 'loading' ? error.message : null);
   const key = `${tab} ${failed ?? ''}`;
   waitingView.hidden = false;
-  if (key === waitShown) return;
-  waitShown = key;
+  if (key !== waitShown) {
+    waitShown = key;
+    mountWaiting(failed);
+  }
+  if (againButton) setWorking(againButton, !!linkProblem && !!opening, 'Checking');
+}
+
+function mountWaiting(failed) {
+  againButton = null;
   clearTimeout(waitTimer);
   const head = topBar({ title: TITLES[tab] });
   if (failed) {
     const again = button({ label: 'Try again', kind: 'primary', onClick: () => (linkProblem ? openLink(addressLink) : store.refresh()) });
     const alone = linkProblem ? button({ label: 'Use this phone only', kind: 'plain', onClick: stayLocal }) : null;
     mount(waitingView, head, h('div', { class: 'empty-state' }, h('p', { role: 'status', text: failed }), again, alone));
+    againButton = again;
     return;
   }
   mount(waitingView, head);
@@ -371,6 +381,7 @@ function showRefused() {
       joined(result, first);
     },
     local: async () => {
+      cancelCheck();
       if (store.getState().mode === 'github') await ctx.forgetPhone();
       dropFromAddress();
       hideRefused();
@@ -396,10 +407,17 @@ async function joined({ canImport }, first) {
   }
 }
 
+// Going without the link must not be undone by the late answer of a check still running.
+function cancelCheck() {
+  opening = null;
+  clearTimeout(retryTimer);
+  store.cancelConnect();
+}
+
 function stayLocal() {
+  cancelCheck();
   addressLink = linkProblem = null;
   joining = false;
-  clearTimeout(retryTimer);
   // Older entries may hold the link; they must not join later.
   rememberForgotten();
   dropFromAddress();
@@ -411,6 +429,7 @@ async function openLink(link) {
   opening = link;
   joinLink = null;
   clearTimeout(retryTimer);
+  if (linkProblem) render(); // Try again shows that it is working
   const first = !stored(KEYS.link);
   let result = null;
   try {
@@ -420,7 +439,7 @@ async function openLink(link) {
     if (store.getState().status === 'denied') showRefused();
     else hideRefused();
   } catch (error) {
-    if (opening !== link) return; // a newer link is being checked
+    if (opening !== link) return; // cancelled, or a newer link is being checked
     linkProblem = null;
     if (['offline', 'busy', 'failed'].includes(error.code)) {
       addressLink = link; // tried again on reconnect

@@ -389,6 +389,28 @@ test('connect checks read and write, offers this phone’s data, and imports it'
   await assert.rejects(phone(null).dispatch({ type: 'importLocal' }), code('bad_input'));
 });
 
+test('cancelConnect() makes a late answer, good or bad, write nothing', async () => {
+  for (const reachable of [true, false]) {
+    const hub = fakeHub();
+    const storage = memory();
+    const a = unlinked(hub, { storage });
+    await settled(a);
+    await add(a, 'Only mine');
+    const before = [...storage.values];
+    const slow = gate();
+    hub.delay = () => slow.promise;
+    hub.offline = !reachable;
+    const joining = assert.rejects(a.connect({ repo: hub.repo, token: hub.token, me: 'b' }), code(reachable ? 'failed' : 'offline'));
+    await tick();
+    a.cancelConnect();
+    hub.delay = 0;
+    slow.open();
+    await joining;
+    assert.deepEqual([...storage.values], before);
+    assert.deepEqual([a.getState().mode, a.getState().me, a.privateLink('a')], ['local', 'a', null]);
+  }
+});
+
 test('connect refuses a bad, read-only or unreachable link and stays as it was', async () => {
   const hub = fakeHub();
   const storage = memory();

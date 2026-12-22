@@ -672,6 +672,6 @@ Done: title "Alex can join now", text "Send Alex this private link. Anyone who h
 
 **14.14 A new version.** A new one is kept only when all its files match its fingerprint. An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo), followed by one reload; otherwise at the next launch.
 
-**14.15 A link that cannot be checked yet.** A phone with no shared list yet shows the reason in place of the list, with "Try again" and "Use this phone only", and tries again by itself; until then Add and Settings wait. On joining, a phone with places of its own is asked "Use the list on this phone?" or told "This is the shared list now. Your old one is in Settings."
+**14.15 A link that cannot be checked yet.** A phone with no shared list yet shows the reason in place of the list, with "Try again" and "Use this phone only", and tries again by itself (the button reads "Checking" meanwhile; "Use this phone only" drops that check); until then Add and Settings wait. On joining, a phone with places of its own is asked "Use the list on this phone?" or told "This is the shared list now. Your old one is in Settings."
 
 **14.16 A page that does not start.** If the app has not drawn after 4 seconds: "Still loading. If this stays, reload the page." No link, because one would drop a private link from the address.
