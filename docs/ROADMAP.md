@@ -19,3 +19,8 @@
 - At 200% text on a small phone the Tonight screen scrolls to reach Spin.
 - The browser test runs in Chromium only. iPhone behaviour (installing, sharing, the on-screen keyboard) needs a check on a real phone.
 - Landscape and large text are not part of the browser test.
+
+## Known, rare
+
+- One phone moves a plan to a later day while the other, not yet refreshed, answers "We went": the visit takes the new day. Its date can be edited.
+- With browser storage blocked, a phone that was forgotten and then joined again in the same tab is disconnected by a reload.
