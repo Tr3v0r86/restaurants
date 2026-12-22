@@ -12,6 +12,8 @@ site/app/store.js     createStore({backend, me, ...}): load, dispatch, subscribe
 site/app/backends/local.js    db in localStorage: "on this phone only"
 site/app/backends/github.js   db.json in a private GitHub repo, through api.github.com
 tools/resolve.mjs     run by a GitHub Action in the data repo: follows short links, fills names
+tools/seed.mjs        writes the first db.json from site/restaurants.json
+site/app/dates.js     Bangkok calendar, did-you-go, calendar files and links
 ```
 
 The page always talks to `store`. A hosted database later is one more backend.
@@ -30,7 +32,7 @@ The token opens only the data repo. It never appears in shared plans, exports, e
 { "version": 2, "seeded": true,                       // seeded: true until the first user change
   "people": { "a": null, "b": null },
   "places": [{
-    "id": "…", "rev": 1, "name": "Kaiju", "address": "135 Sukhumvit Rd, …", "area": "Thong Lo",
+    "id": "…", "rev": 1, "name": "Kaiju", "address": "135 Sukhumvit Rd, …", "area": "Watthana",
     "url": "https://maps.app.goo.gl/…", "googlePlaceId": "0x…:0x…", "source": "link",   // "link" | "typed"
     "lookup": null,                                    // null | "pending" | "failed" (short link not yet read)
     "lookupError": null,                               // plain sentence when failed
@@ -51,32 +53,46 @@ Limits: name 120, address 300, area 60, url 2000, note 1000, line 280, orderAgai
 
 ## Actions
 
-`ctx = { me, now, newId }`. Ids are made before dispatch and carried in the action, so replaying it is harmless. Errors are `StoreError{code, message, current?}` with codes `bad_input`, `not_found`, `conflict`, `duplicate`, `limit`.
+`ctx = { me, now, newId }`. Ids are made before dispatch and carried in the action, so replaying it is harmless; `dispatch` fills in `ids` (addPlaces) or `id` (savePlan, saveVisit) when the caller leaves them out. An edit whose values are already stored is a no-op, whatever its `rev`. Errors are `StoreError{code, message, current?}` with codes `bad_input`, `not_found`, `conflict`, `duplicate`, `limit`, and from a backend `offline`, `denied`, `busy`, `failed`.
 
 | Action | Notes |
 |---|---|
 | `setPeople {a, b}` | |
-| `addPlaces {text, mode, ids}` | result `{added, duplicates:[{input, place}], restorable:[{input, place}], failed:[{input, code, message}]}`. `mode: "share"`: if there is a Maps link use only the first, ignore other text except as a suggested name. A full Maps link is parsed at once. A short link is added with `lookup: "pending"` and name "Looking up the name". Over 20 entries: the rest fail as `too_many`. |
-| `editPlace {id, rev, changes}` | name, address, area, url, cuisines, occasions, price, phone, bookingUrl, note. Setting a Maps url makes `source: "link"`; a short one goes pending but keeps the typed name. Renaming a typed place rebuilds its search link. Naming a pending or failed place settles it. |
+| `addPlaces {text, mode, ids}` | result `{added, duplicates:[{input, place}], restorable:[{input, place}], failed:[{input, code, message}]}`. `mode: "share"`: if there is a Maps link use only the first, ignore other text except as a suggested name. A full Maps link is parsed at once. A short link is added with `lookup: "pending"` and name "Looking up the name"; in share mode the suggested name (the first other line) is used instead and the lookup keeps it. Over 20 entries: the rest fail as `too_many`. |
+| `editPlace {id, rev, changes}` | name, address, area, url, cuisines, occasions, price, phone, bookingUrl, note. Setting a Maps url makes `source: "link"`; a short one goes pending but keeps the typed name. A url already on another live place: `duplicate`. An empty url makes it a typed place again. Sending a failed place its own url again retries the lookup. A hand-typed area survives an address change. Renaming a typed place rebuilds its search link. Naming a pending or failed place settles it. |
 | `removePlace {id, rev}`, `restorePlace {id}` | Removal hides it from choosing; history stays. Restoring with a live twin: `duplicate` with it. |
 | `setKeen {id, keen}` | own mark only |
-| `savePlan {id, …}`, `editPlan {id, rev, …}` | place must be live; status moves only between planned and cancelled |
-| `saveVisit {id, placeId, planId, date, spend}` | sets the plan to went. A plan's existing visit, even removed, is reused with its reviews. Without a plan, a live visit to that place that day is reused; a planned plan for that place and day is attached. |
-| `editVisit`, `removeVisit`, `restoreVisit` | removing returns its plan to planned; restoring sets it to went, or detaches it if the plan was cancelled meanwhile |
-| `saveReview {visitId, rating, line, orderAgain, goBack}`, `removeReview` | own review only |
-| `saveShortlist {date, placeIds, done}`, `clearShortlist {date}` | up to 3 live places. The page shows the other person's picks only when both are done. |
-| `resolvePlace {id, url, outcome}` | used by the Action only: fills name (unless the user has named it), address, area, googlePlaceId; if it turns out to be a twin of a live place, moves keen marks, plans, visits and shortlist picks to the older one and removes the newer; or marks failed |
+| `savePlan {id, placeId, date, time, note, booked, booker}`, `editPlan {id, rev, changes}` | place must be live (cancelling is allowed for a removed one); status moves only between planned and cancelled |
+| `saveVisit {id, placeId, planId, date, spend}` | sets the plan to went. A plan's existing visit, even removed, is reused with its reviews. Without a plan, a live visit to that place that day is reused; a planned plan for that place and day is attached. `date` may be left out when `planId` is given. |
+| `editVisit {id, rev, changes: {date, spend}}`, `removeVisit {id, rev}`, `restoreVisit {id}` | removing returns its plan to planned; restoring sets it to went, or detaches it if the plan was cancelled meanwhile; `duplicate` if that place and day has been recorded again |
+| `saveReview {visitId, rating, line, orderAgain, goBack}`, `removeReview` | own review only; `rating` is required, the rest optional |
+| `saveShortlist {date, placeIds, done}`, `clearShortlist {date}` | up to 3 live places, not for a day older than the 7 kept. The page shows the other person's picks only when both are done. |
+| `resolvePlace {id, url, outcome}` | used by the Action only: fills name (unless the user has named it), address, area, googlePlaceId; if it turns out to be a twin of a live place, moves keen marks, plans, visits and shortlist picks to the older one, fills its empty fields from the newer and deletes the newer; or marks failed. Ignored if the place was settled or its url changed meanwhile |
+| `importDb {db}` | replaces a shared list that is still its seed with a phone's list (names kept from whichever has them); otherwise `conflict`. The page sends `{type: "importLocal"}` and the store fills in the db |
 
 Matching, live places first and then removed: same `googlePlaceId`; same normalised url; for typed names, same folded name against every place.
 `rev` rises on each change to that record; keen and reviews do not raise it. A stale `rev`: `conflict` with `current`.
 
+## Store surface
+
+`createStore` takes `backend, me, storage, fetch, clock, timers, uuid, visibility, random, seedUrl, baseUrl`, all optional. It starts loading at once, from GitHub if a link is stored.
+
+- `getState()` also carries `error` (`{code, message}` or null) and `repo`. `db` is null until something has loaded. Subscribers are not told when only `lastSync` moves.
+- `subscribe(fn)` returns an unsubscribe function; `startAuto()` returns a stop function.
+- `connect({repo, token, me})` resolves to `{canImport}`; a failure throws and leaves the phone as it was. `connect({me})` alone changes who is using this phone. The same link again writes nothing.
+- `store.js` exports `parseLink(hash)` for the private link. The page calls `connect` with it; if that fails offline, the page tries again on reconnect.
+- `forget()` clears token, cache, drafts and `me`. The phone-only list stays; a damaged one is cleared.
+- Never put the token in a draft.
+
 ## Saving to GitHub
 
+- Connecting proves write access by saving `db.json` back unchanged (commit "Check access"). A missing file reads as a dead link; create it with `tools/seed.mjs`.
+- Every write reads first. A file over 1 MB is fetched through `git/blobs/{sha}`.
 - Read: `GET /repos/{repo}/contents/db.json`, `cache: 'no-store'`, `If-None-Match`. Write: `PUT` with the `sha` it was based on. A 409 or 422 for a stale sha: read again, re-apply the action, retry, up to 5 times with jitter. So two phones saving at once both succeed, and a real clash surfaces as `conflict` from `rev`.
 - One write at a time per phone, in order. The change shows at once and is rolled back with a plain message if it cannot be saved. No silent offline queue: offline, saving is refused and the form keeps its text.
 - Commit message: the action in plain words without personal text ("Add 2 places", "Save review").
-- UTF-8 safe base64 both ways. 401 or 404: link no longer works; 403 with no rate limit left: "GitHub is busy, try again in N minutes"; network failure: offline.
-- Refresh on becoming visible, on reconnect, every 30 s while visible, and every 5 s for up to 2 minutes while a lookup is pending. An answer that is older than the last save is thrown away.
+- UTF-8 safe base64 both ways. 401 or 404: link no longer works; 403 on a write: the link can read but not save; 403 or 429 with no rate limit left or `Retry-After`: "GitHub is busy, try again in N minutes"; network failure: offline.
+- Refresh on becoming visible, on reconnect, every 30 s while visible, and every 5 s for up to 2 minutes while a lookup is pending. A dead link is not polled, and a busy answer is waited out. An answer that is older than the last save is thrown away. The first load is never held by `hold()`.
 
 ## The lookup Action (data repo)
 

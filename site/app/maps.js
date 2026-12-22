@@ -1,6 +1,5 @@
+// Parsing pasted text and Google Maps links. Pure and browser-safe: nothing here fetches.
 const MAX_NAME = 120;
-const MAX_HOPS = 5;
-const TIMEOUT_MS = 8000;
 
 const TLDS = [
   'com', 'co.th', 'co.uk', 'co.jp', 'co.kr', 'co.in', 'co.id', 'co.nz',
@@ -116,42 +115,8 @@ export function parseMapsUrl(input) {
   return name ? { kind: 'place', name, address, placeId } : { kind: 'none' };
 }
 
-async function request(url, fetch) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const res = await fetch(url.href, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
-      await res.body?.cancel();
-      if (res.status < 500) return res;
-      if (attempt) throw new Error(`server error ${res.status}`);
-    } catch (error) {
-      if (attempt) throw new Error(`network failure: ${error.message}`);
-    }
-  }
-}
-
-const NO_NAME = 'no name in this link; type the restaurant name on its own line instead';
-
-export async function resolveLink(input, { fetch = globalThis.fetch } = {}) {
-  let url;
-  try {
-    url = new URL(input);
-  } catch {
-    throw new Error('not a valid URL');
-  }
-  for (let hop = 0; ; hop++) {
-    if (!isAllowed(url)) throw new Error('not an allowed Google Maps link');
-    const parsed = parseMapsUrl(url);
-    if (parsed.kind === 'place') return parsed;
-    if (parsed.kind === 'list') throw new Error('this is a whole shared list; add the places one by one');
-    if (parsed.kind === 'pin') throw new Error(NO_NAME);
-
-    const res = await request(url, fetch);
-    if (![301, 302, 303, 307, 308].includes(res.status)) {
-      throw new Error(res.status === 200 ? NO_NAME : `link returned status ${res.status}`);
-    }
-    if (hop === MAX_HOPS) throw new Error('too many redirects');
-    const location = res.headers.get('location');
-    if (!location) throw new Error('redirect with no destination');
-    url = new URL(location, url);
-  }
+/** A link that says nothing by itself; only following it (tools/resolve.mjs) gives the name. */
+export function isShortLink(url) {
+  const { hostname, pathname } = new URL(url);
+  return hostname === 'maps.app.goo.gl' || (hostname === 'goo.gl' && pathname.startsWith('/maps/'));
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isAllowed, normaliseUrl, parseEntries, parseMapsUrl, resolveLink } from '../tools/maps.mjs';
+import { isAllowed, normaliseUrl, parseEntries, parseMapsUrl } from '../site/app/maps.js';
+import { resolveLink } from '../tools/resolve.mjs';
 
 const BASE = 'https://www.google.com/maps';
 const name = (path) => parseMapsUrl(`${BASE}${path}`).name;

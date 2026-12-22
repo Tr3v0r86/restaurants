@@ -1,30 +1,15 @@
 # Restaurant Wheel
 
-Keep a list of restaurants to try, tick some or all of them, spin the wheel, open the winner in Maps.
+A shared restaurant list for two: save places, choose one with a wheel, plan it, go, remember it.
 
-Static page, no build step, no dependencies. Needs Node 24 for the tools.
+Static page, no build step, no dependencies. Node 24 for the tools and tests.
 
-## Add restaurants
+## Where the list lives
 
-Put Google Maps links and plain names in a text file, one per line:
+- **This phone only** (default): saved in the browser, starting from `site/restaurants.json`.
+- **Shared**: one `db.json` in a private GitHub repository. Each phone connects with a token limited to that repository. Set-up steps are in [`datarepo/README.md`](datarepo/README.md).
 
-```
-https://maps.app.goo.gl/...
-chez Papa
-```
-
-```
-npm run add -- new.txt
-```
-
-Piping the lines into `npm run add` also works. Use a file for Thai or other non-Latin names, because some Windows shells mangle piped text.
-
-- Each line is reported as added, duplicate or failed. The command exits non-zero if anything failed; the other lines are still added.
-- A link with no name in it (a dropped pin) or a whole shared list is rejected. Type the name on its own line instead.
-- To correct a name or remove a restaurant, edit `site/restaurants.json`. Adding again never overwrites your edit. Do not change `id` values.
-- The list is public once deployed. Keep private notes out of it.
-
-Then commit `site/restaurants.json` and push to publish.
+`site/restaurants.json` is public and frozen. New restaurants are added in the app. The contract for data and saving is [`docs/DATA.md`](docs/DATA.md).
 
 ## Preview
 
@@ -44,7 +29,7 @@ Runs offline.
 
 ## Deploy
 
-A push to `main` (or a manual run of the workflow) runs the tests and publishes `site/` to GitHub Pages. A phone picks up a new list on the next reload, though a fresh deploy can take a few minutes to appear.
+A push to `main` (or a manual run of the workflow) runs the tests and publishes `site/` to GitHub Pages. A fresh deploy can take a few minutes to appear.
 
 One-time setup by the owner, in this order:
 

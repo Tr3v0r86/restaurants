@@ -1,0 +1,51 @@
+name: Look up places
+
+on:
+  push:
+    paths: [db.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Runs never overlap; a newer push waits for the running lookup.
+concurrency:
+  group: lookup
+  cancel-in-progress: false
+
+env:
+  # Set the repository variable CODE_REPO if the public code repository has another name.
+  CODE_REPO: ${{ vars.CODE_REPO || format('{0}/restaurants', github.repository_owner) }}
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: data
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.CODE_REPO }}
+          path: code
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Look up pending links
+        working-directory: data
+        run: |
+          git config user.name "lookup"
+          git config user.email "lookup@invalid"
+          # If a phone saved in the meantime the push is rejected: take the new file and apply again.
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin "$GITHUB_REF_NAME"
+            git reset --quiet --hard FETCH_HEAD
+            node ../code/tools/resolve.mjs db.json
+            if git diff --quiet -- db.json; then exit 0; fi
+            git commit --quiet -m "Look up place names" -- db.json
+            if git push --quiet origin "HEAD:$GITHUB_REF_NAME"; then exit 0; fi
+            sleep $((attempt * 2))
+          done
+          exit 1
