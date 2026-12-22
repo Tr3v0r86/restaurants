@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { dayInSentence } from '../site/app/dates.js';
 import { connectProblem, TOKEN_URL } from '../site/app/screens/connect.js';
 import {
   bookingLine, currentPlan, dayChoices, dayHeading, longDate, mergeEdit, parseSpend, planDue, shareText, shortDate,
@@ -20,14 +21,23 @@ test('dates read as in the design, with a year only when it is another one', () 
   assert.equal(shortDate('2026-12-27', NOW), 'Sun 27 Dec');
 });
 
-test('the third day button is Saturday, Sunday on a Friday and Friday on a Saturday', () => {
-  const third = (date) => dayChoices(`${date}T12:00:00+07:00`)[2];
-  assert.deepEqual(third('2026-12-24'), { value: '2026-12-26', label: 'Saturday' });
-  assert.deepEqual(third('2026-12-25'), { value: '2026-12-27', label: 'Sunday' });
-  assert.deepEqual(third('2026-12-26'), { value: '2027-01-01', label: 'Friday' });
-  assert.deepEqual(third('2026-12-27'), { value: '2027-01-02', label: 'Saturday' });
+test('the day buttons: tonight, tomorrow and the weekend nights after them', () => {
+  const offered = (date) => dayChoices(`${date}T12:00:00+07:00`).map((c) => `${c.label} ${c.value}`);
+  // A Tuesday has both nights.
+  assert.deepEqual(offered('2026-12-22'), ['Tonight 2026-12-22', 'Tomorrow 2026-12-23', 'Friday 2026-12-25', 'Saturday 2026-12-26']);
+  assert.deepEqual(offered('2026-12-24').slice(2), ['Saturday 2026-12-26']);
+  assert.deepEqual(offered('2026-12-25').slice(2), ['Sunday 2026-12-27']);
+  assert.deepEqual(offered('2026-12-26').slice(2), ['Friday 2027-01-01']);
+  assert.deepEqual(offered('2026-12-27').slice(2), ['Friday 2027-01-01', 'Saturday 2027-01-02']);
   // Before 04:00 "tonight" is still yesterday evening.
   assert.equal(dayChoices('2026-12-25T01:00:00+07:00')[0].value, '2026-12-24');
+});
+
+test('a day inside a sentence has no capital for the relative words', () => {
+  assert.deepEqual(
+    ['2026-12-23', '2026-12-24', '2026-12-25', '2026-12-27'].map((date) => dayInSentence(date, NOW)),
+    ['yesterday', 'tonight', 'tomorrow', 'Sun 27 Dec'],
+  );
 });
 
 test('cost typed by hand', () => {

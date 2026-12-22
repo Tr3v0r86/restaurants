@@ -56,6 +56,10 @@ export function formatDate(date, now) {
   return date.startsWith(base.slice(0, 4)) ? text : `${text} ${year}`;
 }
 
+/** A day inside a sentence, as after "planned for": "tonight", "tomorrow", "Thu 24 Dec". */
+export const dayInSentence = (date, now) =>
+  formatDate(date, now).replace(/^Today$/, 'tonight').replace(/^(Tomorrow|Yesterday)$/, (word) => word.toLowerCase());
+
 /** "December 2026", from a date. */
 export const formatMonth = (date) => `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
 

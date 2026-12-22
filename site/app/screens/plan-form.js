@@ -4,7 +4,7 @@ import { tonight } from '../dates.js';
 import { focus, h, mount, setText } from '../dom.js';
 import { openSheet } from '../sheet.js';
 import * as P from '../parts.js';
-import { conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
+import { aboveKeyboard, conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
 import { dayChoices, longDate, mergeEdit, TIMES } from './wording.js';
 
 const LABELS = { date: 'Day', time: 'Time', note: 'Note', booked: 'Booked', booker: 'Who is booking' };
@@ -33,6 +33,8 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
       changedDay();
     },
   });
+  // Four days are two rows of two, not three and one stretched across.
+  if (choices.length === 4) for (const choice of days.el.querySelectorAll('.choice')) choice.style.flexBasis = '40%';
   const other = P.field({
     label: 'Another day',
     type: 'date',
@@ -117,7 +119,6 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
     booker.el,
     note.el,
     sameDay,
-    save.el,
     problem,
     removeButton,
   );
@@ -127,12 +128,16 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
   const sheet = openSheet({
     title: record ? 'Change the plan' : `Plan ${place.name}`,
     content: form,
+    foot: save.el, // always in reach, with what went wrong just above it
     isDirty: () => !ended && JSON.stringify(mine()) !== JSON.stringify(base),
     onClose: () => {
       release();
       unsubscribe();
+      leaveKeyboard();
     },
   });
+
+  const leaveKeyboard = aboveKeyboard(sheet);
 
   note.value = note.value; // a growing box can only measure itself once it is on screen
 

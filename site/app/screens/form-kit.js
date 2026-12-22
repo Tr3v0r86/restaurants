@@ -78,6 +78,29 @@ export function saveControl(ctx, { label, onClick, working = 'Saving', kind = 'p
   };
 }
 
+/**
+ * Keeps a sheet's fixed foot above the on-screen keyboard, which phones lay over the page.
+ * Returns a function that stops it.
+ */
+export function aboveKeyboard(sheet) {
+  const view = globalThis.visualViewport;
+  if (!view) return () => {};
+  const fit = () => {
+    const under = view.scale > 1.01 ? 0 : Math.round(innerHeight - view.height - view.offsetTop);
+    const up = under > 80; // less is a toolbar sliding, not a keyboard
+    sheet.el.style.marginBottom = up ? `${under}px` : '';
+    sheet.el.style.maxHeight = up ? `${Math.round(view.height) - 8}px` : '';
+    if (up && sheet.body.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
+  };
+  view.addEventListener('resize', fit);
+  view.addEventListener('scroll', fit);
+  fit();
+  return () => {
+    view.removeEventListener('resize', fit);
+    view.removeEventListener('scroll', fit);
+  };
+}
+
 /** Runs a one-tap action; a failure is said in a toast, since there is no form to hold it. */
 export async function tap(ctx, action, options) {
   try {

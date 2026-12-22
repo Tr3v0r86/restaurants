@@ -3,13 +3,13 @@ import { h } from '../dom.js';
 import { openSheet, ask } from '../sheet.js';
 import { toast } from '../toast.js';
 import * as P from '../parts.js';
-import { icsFor, googleCalendarUrl, today } from '../dates.js';
+import { dayInSentence, icsFor, googleCalendarUrl, today } from '../dates.js';
 import { directionsUrl, placeMeta } from '../filters.js';
 import { openDetails } from './add.js';
 import { copyText, keyed, live, oneAtATime, redraw, shareOrCopy, tap } from './form-kit.js';
 import { openPlaceEdit } from './place-edit.js';
 import { visitCard } from './visit-card.js';
-import { bookingLine, currentPlan, dayMonth, longDate, planDue, shareText, shortDate } from './wording.js';
+import { bookingLine, currentPlan, dayMonth, longDate, planDue, shareText } from './wording.js';
 
 const open = new Map(); // id -> {sheet, choose}, so a place is never open twice
 
@@ -171,7 +171,7 @@ export function openPlace(ctx, args) {
       const what = visits ? ` and its ${visits === 1 ? 'visit' : `${visits} visits`} from view` : '';
       const answer = await ask({
         title: `Remove ${place.name}${what}?`,
-        text: planned.length ? `It is still planned for ${planned.map((p) => shortDate(p.date, ctx.now())).join(', ')}.` : undefined,
+        text: planned.length ? `It is still planned for ${planned.map((p) => dayInSentence(p.date, ctx.now())).join(', ')}.` : undefined,
         primary: 'Keep it',
         other: 'Remove',
       });

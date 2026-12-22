@@ -7,6 +7,7 @@ import { toast } from '../toast.js';
 import { button, checkRow, formError, rowList, setWorking, withReason } from '../parts.js';
 import { tonight } from '../dates.js';
 import { hasName, placeMeta, sortPlaces } from '../filters.js';
+import { oneAtATime } from './form-kit.js';
 
 export const PICKS = 3;
 
@@ -42,6 +43,7 @@ export async function openShortlist(ctx) {
   let drawn = '';
   let played = false;
   let stop = () => {};
+  const once = oneAtATime(); // one save however often a button is tapped
 
   const sheet = openSheet({
     title: 'Tonight’s shortlist',
@@ -66,6 +68,7 @@ export async function openShortlist(ctx) {
   }
 
   const place = (id) => ctx.db().places.find((p) => p.id === id);
+  const been = (id) => ctx.db().visits.some((v) => v.placeId === id && !v.removedAt);
   const spinThese = (ids) => {
     ctx.prefs.setNotTonight(ids, false);
     ctx.prefs.setTicked(ids, true);
@@ -85,20 +88,21 @@ export async function openShortlist(ctx) {
       label: 'Done picking',
       kind: 'primary',
       disabled: offline,
-      onClick: async () => {
-        const ok = await save({ type: 'saveShortlist', date: date(), placeIds: [...draft], done: true }, done);
-        if (!ok) return;
-        draft = null;
-        passing = local() && !shortlistState(ctx.db(), date(), ctx.me()).theirs.done;
-        update(true);
-      },
+      onClick: () =>
+        once(done, async () => {
+          const ok = await save({ type: 'saveShortlist', date: date(), placeIds: [...draft], done: true }, done);
+          if (!ok) return;
+          draft = null;
+          passing = local() && !shortlistState(ctx.db(), date(), ctx.me()).theirs.done;
+          update(true);
+        }),
     });
     const rows = all.map((p) => {
       const row = checkRow({
         place: p,
         meta: placeMeta(p),
         keen: p.keen,
-        been: db.visits.some((v) => v.placeId === p.id && !v.removedAt),
+        been: been(p.id),
         checked: draft.has(p.id),
         onChange: (on) => {
           if (on) draft.add(p.id);
@@ -151,7 +155,7 @@ export async function openShortlist(ctx) {
     sheet.setFoot();
     mount(
       body,
-      h('div', { class: 'flush' }, h('ul', { class: 'rows', 'aria-label': 'Your picks' }, state.mine.ids.map((id) => h('li', { class: 'row' }, h('span', { class: 'row-main' }, placeMark({ id, keen: place(id).keen }), h('span', { class: 'row-name', text: place(id).name })))))),
+      h('div', { class: 'flush' }, h('ul', { class: 'rows', 'aria-label': 'Your picks' }, state.mine.ids.map((id) => h('li', { class: 'row' }, h('span', { class: 'row-main' }, placeMark({ id, keen: place(id).keen, been: been(id) }), h('span', { class: 'row-name', text: place(id).name })))))),
       h('p', { text: `${ctx.name(ctx.other())} has not finished picking.` }),
       button({
         label: 'Change my picks',
@@ -192,14 +196,19 @@ export async function openShortlist(ctx) {
         label: planned ? 'Planned for tonight' : 'Go here tonight',
         kind: 'primary',
         disabled: planned || ctx.offline(),
-        onClick: async () => {
-          try {
-            await ctx.act({ type: 'savePlan', placeId: id, date: date(), time: null, note: null, booked: false, booker: null });
-            sheet.close();
-            ctx.go('tonight');
-          } catch (error) {
-            toast(`Not saved. ${error.message}`);
-          }
+        onClick: (event) => {
+          const node = event.currentTarget;
+          once(node, async () => {
+            setWorking(node, true);
+            try {
+              await ctx.act({ type: 'savePlan', placeId: id, date: date(), time: null, note: null, booked: false, booker: null });
+              sheet.close();
+              ctx.go('tonight');
+            } catch (error) {
+              setWorking(node, false);
+              toast(`Not saved. ${error.message}`);
+            }
+          });
         },
       });
       if (!planned && ctx.offline()) primary = withReason(primary, 'You are offline, so this cannot be saved yet.');

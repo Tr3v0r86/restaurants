@@ -3,7 +3,7 @@ import { focus, h, mount, setText } from '../dom.js';
 import { placeColour, ratingInput } from '../mark.js';
 import { openSheet } from '../sheet.js';
 import * as P from '../parts.js';
-import { conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
+import { aboveKeyboard, conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
 import { visitCard } from './visit-card.js';
 import { reviewLater } from './went.js';
 import { longDate, mergeEdit, parseSpend } from './wording.js';
@@ -93,7 +93,6 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
     orderAgain.el,
     line.el,
     spend.el,
-    save.el,
     P.button({ label: 'Later', kind: 'plain', onClick: () => sheet.requestClose('later') }),
     removeProblem,
     fromWent ? null : P.button({ label: 'Remove this visit', kind: 'problem', icon: 'remove', onClick: (event) => once(event.currentTarget, remove) }),
@@ -104,13 +103,19 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
   const sheet = openSheet({
     title: `How was ${place.name}?`,
     content: form,
+    foot: save.el, // the score is all it needs, so Save is there from the start
     isDirty: () => !saved && !removed && JSON.stringify(mine()) !== start,
     onClose: () => {
       release();
       unsubscribe();
+      leaveKeyboard();
       if (fromWent && !saved && !removed) reviewLater(ctx, visitId, fresh);
     },
   });
+
+  const leaveKeyboard = aboveKeyboard(sheet);
+  // Save is in the foot, so what stops it may be out of sight.
+  const show = (node) => node.scrollIntoView({ block: 'nearest' });
 
   async function submit() {
     const now = mine();
@@ -119,10 +124,17 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
     date.setError(now.date ? null : 'Pick a date.');
     if (!now.rating) {
       mount(ratingError, P.formError('Tap the plate to give a score.'));
-      return rating.focus();
+      rating.focus();
+      return show(ratingError);
     }
-    if (cost === undefined) return spend.input.focus();
-    if (!now.date) return date.input.focus();
+    if (cost === undefined) {
+      spend.input.focus();
+      return show(spend.el);
+    }
+    if (!now.date) {
+      date.input.focus();
+      return show(date.el);
+    }
     // The date and the cost belong to the visit, so they are saved on it, against the version on the form.
     const held = { date: now.date, spend: cost };
     const kept = clash?.keepTheirs() ?? new Set();
@@ -158,6 +170,7 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
       const after = find();
       const done = P.button({ label: 'Done', kind: 'primary', onClick: () => sheet.close() });
       sheet.setTitle(place.name);
+      sheet.setFoot();
       sheet.setContent(visitCard(ctx, after, { named: false }), done);
       sheet.scroll.scrollTop = 0;
       done.focus({ preventScroll: true });

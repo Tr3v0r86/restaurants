@@ -36,16 +36,17 @@ export function dayHeading(date, now) {
 /** "Fri 25 Dec" in rows, or Tonight, Tomorrow, Yesterday. */
 export const shortDate = (date, now) => formatDate(date, now).replace(/^Today$/, 'Tonight');
 
-/** The three day buttons of the plan form. */
+/** The plan form's day buttons: tonight, tomorrow and the weekend nights after those. */
 export function dayChoices(now) {
   const today = tonight(now);
   const day = weekday(today);
-  const wanted = day === 6 ? 5 : day === 5 ? 0 : 6; // Friday on a Saturday, Sunday on a Friday, else Saturday
-  const ahead = (wanted - day + 7) % 7 || 7;
+  const after = (wanted) => [wanted, (wanted - day + 7) % 7];
+  const later = [after(5), after(6)].filter(([, ahead]) => ahead > 1).sort((a, b) => a[1] - b[1]);
+  if (!later.length) later.push(after(0)); // on a Friday both nights are taken, so Sunday
   return [
     { value: today, label: 'Tonight' },
     { value: addDays(today, 1), label: 'Tomorrow' },
-    { value: addDays(today, ahead), label: DAYS[wanted] },
+    ...later.map(([wanted, ahead]) => ({ value: addDays(today, ahead), label: DAYS[wanted] })),
   ];
 }
 
