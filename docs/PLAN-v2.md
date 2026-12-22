@@ -10,7 +10,7 @@ One shared place that carries a restaurant from "we should try that" to "we love
 
 **Save**
 - Add box: paste a block of Maps links and typed names together. Reports added, already there (with a link to it) and failed (text kept to retry).
-- Share straight from Google Maps. Android: the installed page is a share target. iPhone: a Shortcut posts the shared link to the API; the app shows the setup steps.
+- Share straight from Google Maps. Android: the installed page is a share target. iPhone: copy the link and paste it; the Add box offers a Paste button.
 - After adding, one optional tap-only step: cuisine, price, occasion. Skippable; places missing tags show a quiet "Add details" prompt.
 
 **Choose**
@@ -40,42 +40,19 @@ One shared place that carries a restaurant from "we should try that" to "we love
 - Edit any detail, attach a Maps link to a typed place, remove with Undo. Removing hides a place from choosing but keeps its history; upcoming plans are named in a warning first. Adding a removed place again offers to bring it back.
 - Works offline for reading and spinning, from the last copy. Saving needs a connection; typed text is never lost.
 - Refreshes when the page comes back into view and every 30 s while visible. Never redraws under a spin, an open form or typed text.
-- Private: everything needs a key. Without it the page shows how to open it.
+- Shared data needs a private link; without one the app works on that phone only.
 - Export everything as JSON.
 
 **Out, on purpose**: photos (needs file storage and makes the private data heavier), distance sorting (shared links carry no coordinates), importing Google ratings (paid API), push notifications, more than one couple, automatic booking. Recorded in `ROADMAP.md`.
 
-## Shape
+## Shape, data and access
 
-```
-site/                    static page on GitHub Pages at /restaurants/
-api/handler.mjs          Request -> Response; all rules; no host-specific code
-api/store.mjs            SQL over a small adapter {all, run, batch}
-api/schema.sql           one file, idempotent
-api/worker.mjs           Cloudflare Worker entry (D1 adapter)
-api/node.mjs             Node entry (node:sqlite adapter); local use, tests, and a second hosting option
-shared/maps.mjs          moved from tools/; parsing and link resolving
-```
-
-The page finds the API from `site/config.js` (`apiBase`). No framework, no build step, no runtime dependencies.
-
-## Data and API
-
-`docs/API.md` is the contract. Tables mirror it in snake case. A place's state is derived, never stored: been = has a live visit, planned = has a planned plan, want = neither. `area` is derived from the address on adding (Sukhumvit soi mapping, then district) and is editable.
-
-## Key
-
-- **Two private links, one per person.** The key says who is acting, so a review can only be written by its author and nobody picks "who am I".
-- 128 random bits, base64url, in the link's `#k=` part. The server holds only the SHA-256.
-- The page keeps it in localStorage and leaves it in the address, because iPhone Safari clears storage after a week without use; a bookmark or Home Screen icon must carry it. Read at load and on `hashchange`.
-- Because the address is a credential, nothing the app shares contains it: plan text is built from named fields. Settings has "Copy my private link" (says what it opens), and "Forget this phone", which clears the key and everything cached.
-- `npm run keys` makes a new pair, prints the two links and the two hashes. Changing the hashes revokes the old links; a phone that gets 401 clears its cached data, keeps drafts and shows how to reopen.
-- localStorage is shared by every page on the same domain. Accepted: the key opens only this app.
+See `docs/DATA.md`: a static page, one shared rules module, and `db.json` in a private git repo as the database. A hosted database can replace it later as one more backend.
 
 ## Offline and refresh
 
-- A service worker caches a versioned app shell only. It never caches API answers and never touches `site/js/` or other paths on the domain.
-- The page stores the last good `/state` with its time, and drafts separately. Offline banner: "Offline. Showing the list from 18:40." Reading, filtering and spinning work; saving is refused with the text kept.
+- A service worker caches a versioned app shell only. It never caches GitHub answers and never touches `site/js/` or other paths on the domain.
+- The page stores the last good `db.json` with its time, and drafts separately. Offline banner: "Offline. Showing the list from 18:40." Reading, filtering and spinning work; saving is refused with the text kept.
 - Three different messages: offline, link no longer works, and first load failed.
 - Refresh on becoming visible, on reconnect, and every 30 s while visible. An answer older than a later save is thrown away. A refresh never redraws under a spin or an open form; it waits.
 - On 409 the form shows both versions and asks which to keep.
@@ -86,24 +63,20 @@ Bangkok calendar throughout, whatever zone the phone is in; recomputed at midnig
 
 ## Moving from v1
 
-1. `npm run seed` turns `site/restaurants.json` into SQL that is safe to run twice: ids kept, the three search-link entries marked `typed`, `added_by` and `created_at` null because they are unknown. Saved ticks (`restaurants:unticked:v1`) carry over.
+1. `site/restaurants.json` seeds both the phone-only list and the shared `db.json`: ids kept, the three search-link entries marked `typed`, `addedBy` and `createdAt` null because they are unknown. Saved ticks (`restaurants:unticked:v1`) carry over.
 2. `site/restaurants.json` is kept, frozen, for this release, so cached copies of the old page keep working. The original nine names therefore stay public until a later release removes the file. New page modules live under `site/app/`, never mixing with cached `site/js/`.
-3. `npm run add` is retired; `npm run backup` saves an export to a gitignored folder.
-
-## Hosting
-
-Cloudflare Worker + D1 on a **personal** account (free, does not sleep). The Wrangler login on the development PC is a work account and must never be used: a Wrangler auth profile is bound to this folder, and the deploy script stops unless `CLOUDFLARE_ACCOUNT_ID` is set and is not a known refused account. Never run plain `wrangler login` or `wrangler logout` here. First step at deploy: run the six known short links through the hosted resolver.
+3. `npm run add` is retired. Every change is a commit in the data repo, which is the backup.
 
 ## Screens
 
 Bottom bar with four tabs and a centre Add: **Tonight · Places · (+) · Plans · Been**. A place opens as a sheet with everything about it. Settings behind the two people's initials at the top.
 
-First run with a key: ask for the two names once, whoever is first.
+First run: ask for the two names once, whoever is first.
 
 Tonight has three layouts, each with one dominant action: choosing (Spin), winner (Plan it), booked (Directions). The dominant action is visible at 390x660 without scrolling. Everything secondary lives in sheets.
 
 ## Done when
 
-- `npm test` covers every route, rule and limit above, including: missing or wrong key on every route; simultaneous adds of one place; undo after re-add; visit twice for one plan; one person cannot overwrite the other's review; stale edits get 409; shortlist picks stay hidden until both are done; migration keeps ids; the same handler suite passes on node:sqlite and on local D1.
-- A two-phone browser test: phone A pastes the nine places, both mark keen, B filters to both keen and spins, plans it, A sees the plan, marks went, both review, both reviews show in Been; remove and Undo; offline spin; wrong key.
+- `npm test` covers every action, rule and limit in `DATA.md`, including: two phones saving at once against a fake GitHub that enforces `sha`; stale edits; undo after re-add; one visit per dinner; each person's own review; twins merged after lookup; seed keeps ids; the token never leaves through any output.
+- A two-phone browser test: phone A pastes the nine places, both mark keen, B filters to both keen and spins, plans it, A sees the plan, marks went, both review, both reviews show in Been; remove and Undo; offline spin; dead token.
 - 320, 390 and 1280 px, light and dark, reduced motion, keyboard, no console errors, no horizontal scroll, axe-style checks on names, roles and contrast.
