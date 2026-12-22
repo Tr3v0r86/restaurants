@@ -21,7 +21,7 @@ export function longDate(date, now) {
   return date.startsWith(tonight(now).slice(0, 4)) ? text : `${text} ${year}`;
 }
 
-/** "22 December", for "Added by Sam, 22 December". */
+/** "22 December", for "Added by <name>, 22 December". */
 export function dayMonth(date, now) {
   return longDate(date, now).replace(/^\S+ /, '');
 }
@@ -65,7 +65,7 @@ export function bookingLine(plan, name) {
   return plan.booker ? `${name(plan.booker)} is booking` : 'Not booked';
 }
 
-/** "Sorellina, Friday 25 December, 19:30. Booked by Alex. " and the Maps link. */
+/** "Sorellina, Friday 25 December, 19:30. Booked by <name>. " and the Maps link. */
 export function shareText({ plan, place, name, now }) {
   const when = [place.name, longDate(plan.date, now), plan.time].filter(Boolean).join(', ');
   const booking = plan.booked || plan.booker ? `${bookingLine(plan, name)}. ` : '';

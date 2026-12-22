@@ -88,7 +88,7 @@ export async function tap(ctx, action, options) {
 }
 
 /**
- * "Alex changed this while you were editing", then Yours or Alex's for each field both changed.
+ * "<name> changed this while you were editing", then Yours or theirs for each field both changed.
  * rows: [{key, label, mine, theirs}] as text. keepTheirs() is the set of keys to leave as saved.
  */
 export function conflictChoices(who, rows) {
