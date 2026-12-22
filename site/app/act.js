@@ -1,7 +1,7 @@
 // ctx.act: one change to the list, then the toast that goes with it, with Undo.
-import { formatDate, tonight } from './dates.js';
+import { dayInSentence, tonight } from './dates.js';
 
-const plannedFor = (date, now) => (date === tonight(now) ? 'Planned for tonight' : `Planned for ${formatDate(date, now)}`);
+const plannedFor = (date, now) => `Planned for ${date === tonight(now) ? 'tonight' : dayInSentence(date, now)}`;
 const named = (db, id) => db?.places.find((p) => p.id === id)?.name ?? 'the place';
 
 /**

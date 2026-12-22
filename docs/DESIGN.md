@@ -465,7 +465,7 @@ If a chosen group leaves out places with no value: "4 places have no cuisine yet
 
 ### 9.6 Add (sheet, from any tab)
 
-**Entry.** Title "Add places". Label "Google Maps links or names, one per line". Text area 160 high, focused, text kept on this phone until it is added. Under it, quiet: "You can paste several at once." Primary "Add" (disabled when empty; no reason needed). Then plain "Share straight from Google Maps", which opens that part of Settings. Over 20 lines: "That is 24 lines. Add up to 20 at a time." Clipboard is never read without a tap; offer an outlined "Paste" button in the box's corner where the browser allows it.
+**Entry.** Title "Add places". Label "Google Maps links or names, one per line". Text area 160 high, focused, text kept on this phone until it is added. Under it, quiet: "You can paste several at once." Primary "Add" (disabled when empty; no reason needed). Then plain "Share straight from Google Maps", which opens that part of Settings. "Add", with its error and offline lines, is fixed in the sheet foot; where the browser allows it the keyboard shrinks the page rather than covering it. Over 20 lines: "That is 24 lines. Add up to 20 at a time." Clipboard is never read without a tap; offer an outlined "Paste" button in the box's corner where the browser allows it.
 
 **Working.** Text area read-only; button "Adding 3 places" with `busy`; after 4 seconds, quiet: "Looking up the Maps links. This can take a few seconds."
 
@@ -510,12 +510,12 @@ Remove acts at once, closes the sheet and offers Undo. If the place has visits, 
 ### 9.8 Plan form (sheet) and Plans
 
 **Form.** Title "Plan Sorellina" or "Change the plan".
-1. Day: choice row "Tonight", "Tomorrow", "Saturday" (the next one; "Sunday" when tomorrow is Saturday, "Friday" when today is Saturday), and a native date field labelled "Another day". Starts on Tonight.
+1. Day: choice row "Tonight", "Tomorrow", then the next "Friday" and "Saturday" not already covered ("Sunday" too when today is Friday), two per row when there are four, and a native date field labelled "Another day". Starts on Tonight.
 2. Time (optional): chips 18:00, 18:30, 19:00, 19:30, 20:00, and a native time field "Another time". Tapping a chosen chip clears it.
 3. Booking: checkbox "Booked". Then "Who is booking?" (becomes "Who booked?" when ticked): Sam, Alex, No one.
 4. Note (optional), one line that grows, placeholder "Table outside, bring cash".
 5. If there is a plan for the same day: quiet, "You also have Kaiju that day."
-6. Primary "Save plan". When changing: plain "Remove plan" in `--problem`.
+6. Primary "Save plan". When changing: plain "Remove plan" in `--problem`. "Save plan", with its error and offline lines, is fixed in the sheet foot and stays above the keyboard.
 
 After saving, the sheet shows the place with its plan. A past date: "That day has passed. Use We went instead."
 
@@ -538,7 +538,7 @@ Shared text: "Sorellina, Friday 25 December, 19:30. Booked by Alex. " plus the M
 5. "What do we order again?" (optional), one line.
 6. "Anything to remember?" (optional), one line, 200 characters.
 7. "What did it cost, for both?" (optional), number field with "฿" inside at left. Belongs to the visit: whoever fills it, both see it.
-8. Primary "Save review", plain "Later".
+8. Primary "Save review", plain "Later". "Save review", with its error and offline lines, is fixed in the sheet foot and stays above the keyboard; a missing score, a bad cost or a missing date is scrolled into view.
 
 Only the rating is needed. No rating on save: "Tap the plate to give a score." The other person's review stays covered until yours is saved: "Alex has scored it. Save yours to see." Then both show.
 
@@ -672,4 +672,6 @@ Done: title "Alex can join now", text "Send Alex this private link. Anyone who h
 
 **14.14 A new version.** A new one is kept only when all its files match its fingerprint. An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo), followed by one reload; otherwise at the next launch.
 
-**14.15 A link that cannot be checked yet.** A phone with no shared list yet shows the reason in place of the list, with "Try again" and "Use this phone only", and tries again by itself. On joining, a phone with places of its own is asked "Use the list on this phone?" or told "This is the shared list now. Your old one is in Settings."
+**14.15 A link that cannot be checked yet.** A phone with no shared list yet shows the reason in place of the list, with "Try again" and "Use this phone only", and tries again by itself; until then Add and Settings wait. On joining, a phone with places of its own is asked "Use the list on this phone?" or told "This is the shared list now. Your old one is in Settings."
+
+**14.16 A page that does not start.** If the app has not drawn after 4 seconds: "Still loading. If this stays, reload the page." No link, because one would drop a private link from the address.

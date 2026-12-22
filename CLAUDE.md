@@ -31,6 +31,11 @@ A public static page (`site/`) for two people to save, choose, plan and remember
 | `tools/serve.mjs` | local preview |
 | `datarepo/` | what the private data repo holds: README and lookup workflow |
 | `test/fake-github.mjs` | in-memory GitHub for Node and browser tests |
-| `test/e2e.mjs`, `test/e2e-kit.mjs` | two-phone browser run (`npm run test:e2e`); finds an installed Playwright |
+| `test/e2e-all.mjs` | `npm run test:e2e`: the four browser files below, side by side |
+| `test/e2e.mjs` | two phones through the whole app, then every screen for sideways scroll and unnamed controls |
+| `test/e2e-app.mjs` | the app shell: forgetting, sharing in, version updates, joining, sheets and small phones |
+| `test/e2e-edits.mjs` | two phones saving at cross purposes, lost answers, double taps |
+| `test/e2e-forms.mjs` | plan, review and shortlist forms on small phones, with a keyboard up |
+| `test/e2e-kit.mjs` | what they share; finds an installed Playwright |
 
 `site/app/` imports nothing outside itself. `site/js/` and `site/restaurants.json` are the v1 page, frozen: cached copies still load them.

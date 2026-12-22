@@ -3,7 +3,7 @@
 //
 // One version is one complete set of files. VERSION is the fingerprint of SHELL; the test in
 // test/sw.test.mjs fails, and prints the new value, whenever a shell file has changed.
-const VERSION = 'd425379f8202';
+const VERSION = '5e746b61ade8';
 const PREFIX = 'restaurants-shell-';
 const CACHE = PREFIX + VERSION;
 const WAIT_MS = 4000;

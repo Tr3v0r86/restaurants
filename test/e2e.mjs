@@ -1,4 +1,4 @@
-// npm run test:e2e. Two phones against a fake GitHub in a real browser, then every screen at three
+// node test/e2e.mjs. Two phones against a fake GitHub in a real browser, then every screen at three
 // widths in light and dark. E2E_SHOTS=<folder> also saves a picture of each state.
 import assert from 'node:assert/strict';
 import { apply, seedDb, serialize } from '../site/app/core.js';
