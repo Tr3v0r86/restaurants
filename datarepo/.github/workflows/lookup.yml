@@ -8,11 +8,6 @@ on:
 permissions:
   contents: write
 
-# Runs never overlap; a newer push waits for the running lookup.
-concurrency:
-  group: lookup
-  cancel-in-progress: false
-
 env:
   # Set the repository variable CODE_REPO if the public code repository has another name.
   CODE_REPO: ${{ vars.CODE_REPO || format('{0}/restaurants', github.repository_owner) }}
@@ -20,7 +15,11 @@ env:
 jobs:
   lookup:
     # Only saves that can bring in a short link; the app writes these messages (store.js).
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Add ') || startsWith(github.event.head_commit.message, 'Edit a place') || startsWith(github.event.head_commit.message, 'Use this phone')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Add ') || startsWith(github.event.head_commit.message, 'Edit a place') || startsWith(github.event.head_commit.message, 'Bring in')
+    # On the job, not the workflow: a skipped save must not push a waiting lookup out of the queue.
+    concurrency:
+      group: lookup
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
