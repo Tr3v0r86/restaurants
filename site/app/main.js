@@ -1,0 +1,405 @@
+// Boot, the ctx every screen is given, routing between tabs, and the private link.
+import { createStore, KEYS, parseLink } from './store.js';
+import { createPrefs } from './prefs.js';
+import { createAct } from './act.js';
+import { createHistory } from './history.js';
+import { didYouGo, formatDate, msUntilNextDay, clockTime, today } from './dates.js';
+import { h, mount } from './dom.js';
+import { onSheetsChange, ask } from './sheet.js';
+import { toast } from './toast.js';
+import { appShell, banner, button, deadKeyBanner, offlineBanner, peopleButton, staleBanner, tabBar, topBar } from './parts.js';
+import { createTonight } from './screens/tonight.js';
+import { createPlaces } from './screens/places.js';
+import { createPlans } from './screens/plans.js';
+import { createBeen } from './screens/been.js';
+import { openWheelSheet } from './screens/wheel-sheet.js';
+import { openShortlist } from './screens/shortlist.js';
+import { openFilters } from './screens/filter-sheet.js';
+import { askNames } from './screens/names.js';
+import { createRefused, WRONG_LINK } from './screens/refused.js';
+import { openAdd } from './screens/add.js';
+import { openPlace } from './screens/place.js';
+import { openPlan } from './screens/plan-form.js';
+import { wentTo } from './screens/went.js';
+import { openReview } from './screens/review.js';
+import { openSettings } from './screens/settings.js';
+import { openConnect } from './screens/connect.js';
+
+const TITLES = { tonight: 'Tonight', places: 'Places', plans: 'Plans', been: 'Been' };
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+const storage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+const stored = (key) => {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+// Something shared into the installed app arrives in the query. Take it, then clean the address,
+// keeping the private link after the #.
+function takeShared() {
+  const query = new URLSearchParams(location.search);
+  const [title, text, url] = ['title', 'text', 'url'].map((key) => query.get(key)?.trim() ?? '');
+  if (!query.has('title') && !query.has('text') && !query.has('url')) return '';
+  history.replaceState(history.state, '', `${location.pathname}${location.hash}`);
+  // Maps sends the name and the link in either field; the link must come once.
+  return [title, text, url && !text.includes(url) ? url : ''].filter(Boolean).join('\n');
+}
+
+let shared = takeShared();
+let joinLink = parseLink(location.hash);
+// A new phone opening a link shows nothing until the link has answered, not the list it would replace.
+let joining = !!joinLink && !stored(KEYS.link);
+const store = createStore();
+const prefs = createPrefs({ storage });
+
+let tab = 'tonight';
+let screens = null;
+let refused = null;
+let closeWinner = null;
+let addressLink = null;
+const watchers = new Set();
+
+const db = () => store.getState().db;
+const me = () => store.getState().me;
+const name = (person) => db()?.people[person] || (person === 'b' ? 'Spoon' : 'Fork');
+const offline = () => store.getState().mode === 'github' && (store.getState().status === 'offline' || navigator.onLine === false);
+
+const route = createHistory({
+  onTab: (next) => show(next),
+  onWinnerBack: () => closeWinner?.(),
+});
+
+const ctx = {
+  store,
+  prefs,
+  state: () => store.getState(),
+  db,
+  me,
+  name,
+  other: () => (me() === 'a' ? 'b' : 'a'),
+  now: () => Date.now(),
+  offline,
+  /** Whether anyone has said whose phone this is. A private link says. */
+  knowsMe: () => store.getState().mode === 'github' || !!stored(KEYS.me) || !!stored(KEYS.link),
+  refresh: () => render(),
+  /** fn() on every change to the list or to this phone's choices. Returns a function that stops it. */
+  watch(fn) {
+    watchers.add(fn);
+    return () => watchers.delete(fn);
+  },
+  setWinner(close) {
+    closeWinner = close;
+    route.setWinner(!!close);
+  },
+  go(next) {
+    if (!TITLES[next]) return;
+    show(next);
+    route.setTab(next);
+  },
+  openPlace: (id) => openPlace(ctx, id),
+  openAdd: (args = {}) => openAdd(ctx, args),
+  openPlan: (args) => openPlan(ctx, args),
+  wentTo: (args) => wentTo(ctx, args),
+  openReview: (visitId) => openReview(ctx, visitId),
+  openSettings: (args = {}) => openSettings(ctx, args),
+  openConnect: () => openConnect(ctx),
+  openFilters: () => openFilters(ctx),
+  openWheelSheet: () => openWheelSheet(ctx),
+  openShortlist: () => openShortlist(ctx),
+  askNames: () => askNames(ctx),
+};
+ctx.act = createAct({ store, show: toast, openPlace: ctx.openPlace, now: ctx.now });
+
+// ---- frame ----
+
+const railPeople = peopleButton({ onClick: () => ctx.openSettings({}) });
+const tabs = tabBar({
+  current: tab,
+  people: railPeople,
+  onAdd: () => ctx.openAdd({}),
+  onSelect: (next) => {
+    if (next === tab) window.scrollTo(0, 0);
+    ctx.go(next);
+  },
+});
+const shell = appShell({ tabs });
+const waitingView = h('div', { class: 'view' });
+const restNote = h('p', { class: 'empty-state quiet', text: 'Pick a place to see it here.' });
+const strip = h('div');
+shell.main.append(waitingView);
+document.getElementById('app').replaceChildren(shell.el);
+
+function makeScreens() {
+  if (screens) return;
+  screens = {
+    tonight: createTonight(ctx),
+    places: createPlaces(ctx),
+    plans: createPlans(ctx),
+    been: createBeen(ctx),
+  };
+  for (const [id, screen] of Object.entries(screens)) {
+    screen.el.hidden = id !== tab;
+    shell.main.append(screen.el);
+  }
+  screens[tab].enter?.();
+}
+
+function show(next) {
+  if (next === tab) return;
+  if (screens) {
+    screens[tab].leave?.();
+    screens[tab].el.hidden = true;
+    screens[next].el.hidden = false;
+    screens[next].enter?.();
+  }
+  tab = next;
+  tabs.setCurrent(next);
+  window.scrollTo(0, 0);
+  render();
+}
+
+// ---- banners ----
+
+function bannerNow() {
+  const { mode, status, lastSync, error } = store.getState();
+  if (mode !== 'github') return status === 'failed' && error ? ['failed', error.message] : null;
+  if (status === 'denied') return ['denied', name(ctx.other())];
+  if (offline()) return ['offline'];
+  if (status === 'busy') return ['failed', error.message];
+  if (status === 'failed' && lastSync) {
+    const day = today(lastSync);
+    return ['stale', day === today(ctx.now()) ? clockTime(lastSync) : formatDate(day, ctx.now())];
+  }
+  return null;
+}
+
+async function howToFixLink() {
+  const answer = await ask({
+    title: 'This link has stopped working',
+    text: `Ask ${name(ctx.other())} to send the link again from Settings, then open it on this phone.`,
+    primary: 'Paste a new link',
+    other: 'Not now',
+  });
+  if (answer === 'primary') showRefused();
+}
+
+let bannerKey = '';
+function drawBanner() {
+  const now = bannerNow();
+  const key = JSON.stringify(now);
+  if (key !== bannerKey) {
+    bannerKey = key;
+    const [kind, detail] = now ?? [];
+    const retry = { label: 'Try again', onClick: () => store.refresh() };
+    mount(
+      strip,
+      kind === 'denied' ? deadKeyBanner({ other: detail, onHow: howToFixLink })
+        : kind === 'offline' ? offlineBanner()
+          : kind === 'stale' ? staleBanner({ when: detail, onRetry: retry.onClick })
+            : kind === 'failed' ? banner({ text: detail, action: retry })
+              : null,
+    );
+  }
+  // Every screen has its own top bar; the banner goes under the one showing.
+  const host = screens?.[tab].el;
+  if (!host) return;
+  const bar = host.querySelector('.top-bar');
+  if (bar && bar.nextSibling !== strip) bar.after(strip);
+  else if (!bar && host.firstChild !== strip) host.prepend(strip);
+}
+
+// ---- loading ----
+
+let waitTimer = null;
+let waitShown = '';
+function drawWaiting() {
+  const { error, status } = store.getState();
+  const failed = !db() && !joining && error && status !== 'loading';
+  const key = failed ? error.message : `wait ${tab}`;
+  waitingView.hidden = false;
+  if (key === waitShown) return;
+  waitShown = key;
+  clearTimeout(waitTimer);
+  const head = topBar({ title: TITLES[tab] });
+  if (failed) {
+    mount(waitingView, head, h('div', { class: 'empty-state' }, h('p', { text: error.message }), button({ label: 'Try again', kind: 'primary', onClick: () => store.refresh() })));
+    return;
+  }
+  mount(waitingView, head);
+  waitTimer = setTimeout(() => waitingView.append(h('p', { class: 'empty-state quiet', role: 'status', text: 'Getting your list' })), 400);
+}
+
+// ---- drawing ----
+
+function dots() {
+  const data = db();
+  const live = new Set(data.places.filter((p) => !p.removedAt).map((p) => p.id));
+  const answers = data.plans.filter((p) => live.has(p.placeId) && didYouGo(p, ctx.now())).length;
+  const reviews = data.visits.filter((v) => !v.removedAt && !v.reviews[me()]).length;
+  tabs.setDot('plans', answers > 0, `${answers} ${answers === 1 ? 'needs' : 'need'} an answer`);
+  tabs.setDot('been', reviews > 0, `${reviews} ${reviews === 1 ? 'needs' : 'need'} your score`);
+}
+
+// An installed iPhone app keeps its own storage, and a manifest's start address would drop the
+// private link. Without the manifest, Add to Home Screen keeps the page address, link and all.
+function keepLinkOnHomeScreen() {
+  if (IOS && store.getState().mode === 'github') document.querySelector('link[rel="manifest"]')?.remove();
+}
+
+let drawing = false;
+function render() {
+  if (refused || drawing) return;
+  drawing = true;
+  try {
+    if (!db() || joining) {
+      if (screens) screens[tab].el.hidden = true;
+      drawWaiting();
+      return;
+    }
+    makeScreens();
+    waitingView.hidden = true;
+    screens[tab].el.hidden = false;
+    screens[tab].update();
+    drawBanner();
+    const rest = screens[tab].panel ?? screens[tab].rest ?? restNote;
+    if (shell.panelRest.firstChild !== rest) mount(shell.panelRest, rest);
+    railPeople.update({ a: name('a'), b: name('b'), me: me() });
+    dots();
+    keepLinkOnHomeScreen();
+    for (const fn of [...watchers]) fn();
+    openShared();
+  } finally {
+    drawing = false;
+  }
+}
+
+function openShared() {
+  if (!shared || joining || refused) return;
+  const text = shared;
+  shared = '';
+  queueMicrotask(() => ctx.openAdd({ text, mode: 'share' }));
+}
+
+// ---- the private link ----
+
+const keepInAddress = () => {
+  const link = store.privateLink(me());
+  if (link) history.replaceState(history.state, '', `${location.pathname}${location.search}${new URL(link).hash}`);
+};
+
+const dropFromAddress = () => history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+
+function hideRefused() {
+  if (!refused) return;
+  refused.remove();
+  refused = null;
+  shell.el.hidden = false;
+  render();
+}
+
+function showRefused() {
+  if (refused) return;
+  closeWinner?.();
+  refused = createRefused({
+    open: async (link) => {
+      await store.connect(link);
+      if (store.getState().status === 'denied') throw Object.assign(new Error(WRONG_LINK), { code: 'denied' });
+      keepInAddress();
+      hideRefused();
+    },
+    local: async () => {
+      if (store.getState().mode === 'github') await store.forget();
+      dropFromAddress();
+      hideRefused();
+    },
+  });
+  shell.el.hidden = true;
+  document.getElementById('app').append(refused);
+  refused.querySelector('h1').focus({ preventScroll: true });
+}
+
+async function openLink(link) {
+  joinLink = null;
+  try {
+    await store.connect(link);
+    addressLink = null;
+    if (store.getState().status === 'denied') showRefused();
+    else hideRefused();
+  } catch (error) {
+    if (['offline', 'busy', 'failed'].includes(error.code)) {
+      addressLink = link; // tried again on reconnect
+      toast(error.code === 'offline' ? 'You are offline, so the link cannot be checked yet.' : error.message);
+    } else if (store.getState().mode === 'github' && store.getState().status !== 'denied') {
+      // The list this phone already has still works; keep it.
+      keepInAddress();
+      toast(WRONG_LINK);
+    } else showRefused();
+  } finally {
+    joining = false;
+    render();
+  }
+}
+
+// ---- events ----
+
+store.subscribe(render);
+prefs.subscribe(render);
+onSheetsChange((count) => {
+  if (!count) queueMicrotask(render);
+});
+
+window.addEventListener('hashchange', () => {
+  const link = parseLink(location.hash);
+  if (link) openLink(link);
+});
+window.addEventListener('popstate', () => {
+  // An older history entry may hold an address without the link.
+  if (store.getState().mode === 'github' && !parseLink(location.hash)) keepInAddress();
+});
+window.addEventListener('online', () => {
+  if (addressLink) openLink(addressLink);
+  render();
+});
+window.addEventListener('offline', render);
+
+let clockTimer;
+function tick() {
+  clearTimeout(clockTimer);
+  // Once a minute for plans falling due, and exactly when the Bangkok day turns.
+  clockTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible') render();
+    tick();
+  }, Math.min(60_000, msUntilNextDay(Date.now()) + 50));
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (addressLink) openLink(addressLink);
+  render();
+  tick();
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+  if (event.target.closest?.('input, textarea, select, dialog:modal') || !screens) return;
+  event.preventDefault();
+  ctx.go('places');
+  screens.places.focusSearch();
+});
+
+render();
+if (joinLink) openLink(joinLink);
+// A bare address with a stored link gets the link back, for Add to Home Screen.
+else if (store.getState().mode === 'github') keepInAddress();
+store.startAuto();
+tick();
+
+navigator.serviceWorker?.register('./sw.js').catch(() => {});

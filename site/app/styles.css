@@ -693,6 +693,19 @@ dialog .toast { position: absolute; left: 16px; right: 16px; bottom: calc(16px +
 }
 @keyframes fade-out { to { opacity: 0; } }
 
+/* ---- choose: wheel list, shortlist, filters ---- */
+.wheel-list { display: flex; flex-direction: column; gap: 12px; }
+.wheel-list > .flush, .shortlist > .flush { margin-inline: -16px; }
+.panel-wheel { padding: 20px 16px 24px; }
+.panel-wheel > .sheet-title { margin-bottom: 12px; }
+.filter-groups { gap: 24px; }
+.pick-button { width: 100%; border-width: 0 0 1px; border-style: solid; border-color: var(--line); border-radius: 0; background: transparent; }
+.pick-button:active { background: var(--press); }
+@media (min-width: 1080px) {
+  .view-been .been-stats { display: none; }
+  .panel-rest .been-rest { padding-top: 20px; }
+}
+
 /* ---- save, plan, go and remember screens ---- */
 .form, .settings, .place-parts { display: flex; flex-direction: column; gap: 16px; }
 .settings > .section + .section { padding-top: 24px; margin-top: 8px; border-top: 1px solid var(--line); }
