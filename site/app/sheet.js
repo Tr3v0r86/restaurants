@@ -55,6 +55,10 @@ function changed() {
 function wire() {
   if (wired) return;
   wired = true;
+  // A sheet moves focus to its close button itself, and the browser rings it even after a tap.
+  const root = document.documentElement;
+  addEventListener('pointerdown', () => (root.dataset.pointer = 'true'), true);
+  addEventListener('keydown', () => delete root.dataset.pointer, true);
   addEventListener('popstate', () => {
     if (popping) {
       popping = false;

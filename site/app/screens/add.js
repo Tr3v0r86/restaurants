@@ -4,15 +4,15 @@ import { focus, h, mount } from '../dom.js';
 import { icon } from '../icons.js';
 import { isShortLink, parseEntries } from '../maps.js';
 import { placeMark } from '../mark.js';
-import { openSheet } from '../sheet.js';
+import { ask, openSheet } from '../sheet.js';
 import { toast } from '../toast.js';
 import * as P from '../parts.js';
-import { keyed, live, redraw, saveControl, tap } from './form-kit.js';
+import { conflictChoice, keyed, live, otherOf, redraw, saveControl, tap } from './form-kit.js';
 import { listed, withExtras } from './place-edit.js';
-import { CUISINES, OCCASIONS, PRICES } from './wording.js';
+import { CUISINES, mergeEdit, OCCASIONS, PRICES } from './wording.js';
 
 const DRAFT = 'add';
-let current = null; // one Add sheet at a time
+let current = null; // one Add sheet at a time: {sheet, dirty()}
 
 const places = (n) => `${n} ${n === 1 ? 'place' : 'places'}`;
 const hasShortLink = (text) =>
@@ -24,9 +24,11 @@ const hasShortLink = (text) =>
     }
   });
 
-/** openAdd(ctx, {text, mode}). mode 'share' is text sent from another app, added straight away. */
+/** openAdd(ctx, {text, mode}). mode 'share' is text sent from another app: filled in, saved by a tap on Add. */
 export function openAdd(ctx, { text, mode } = {}) {
-  current?.close();
+  // Beside a wide list the tabs stay in reach: typed names are not thrown away for a new sheet.
+  if (current?.dirty()) return current.sheet;
+  current?.sheet.close();
   const shared = mode === 'share' && !!text;
   const draft = ctx.store.getDraft(DRAFT) ?? '';
   const start = shared ? text : !text || draft.split('\n').includes(text) ? draft : [draft, text].filter(Boolean).join('\n');
@@ -42,14 +44,13 @@ export function openAdd(ctx, { text, mode } = {}) {
     onClose: () => {
       closed = true;
       stop();
-      if (current === sheet) current = null;
+      if (current?.sheet === sheet) current = null;
     },
   });
-  current = sheet;
+  current = { sheet, dirty: () => dirty() };
 
   function entry(value) {
     stop();
-    dirty = () => false; // the text is kept on this phone
     sheet.setTitle('Add places');
     const box = P.field({
       label: 'Google Maps links or names, one per line',
@@ -58,7 +59,8 @@ export function openAdd(ctx, { text, mode } = {}) {
       value,
       attrs: { autocapitalize: 'sentences' },
       onInput: (next) => {
-        ctx.store.setDraft(DRAFT, next);
+        // Beside shared text, what was already waiting in the box is kept.
+        ctx.store.setDraft(DRAFT, shared ? [draft, next].filter(Boolean).join('\n') : next);
         changed();
       },
     });
@@ -81,10 +83,14 @@ export function openAdd(ctx, { text, mode } = {}) {
     const boxWrap = h('div', { class: 'paste-box' }, box.el, paste);
     const slow = h('p', { class: 'quiet small', text: 'Looking up the Maps links. This can take a few seconds.', hidden: true, role: 'status' });
     const add = saveControl(ctx, { label: 'Add', onClick: () => submit() });
+    // As it arrived, shared text is one place: the first link, and the rest a suggested name.
+    const asShared = () => shared && box.value === text;
+    // Typed text is kept on this phone; shared text nobody has touched is not, so leaving asks.
+    dirty = () => asShared();
 
     function changed() {
       const count = parseEntries(box.value).length;
-      const over = !shared && count > LIMITS.entries;
+      const over = !asShared() && count > LIMITS.entries;
       box.setError(over ? `That is ${count} lines. Add up to ${LIMITS.entries} at a time.` : null);
       add.clear();
       add.setLabel('Add');
@@ -93,26 +99,27 @@ export function openAdd(ctx, { text, mode } = {}) {
 
     async function submit() {
       const textNow = box.value;
-      const count = shared ? 1 : parseEntries(textNow).length;
+      const whole = asShared();
+      const count = whole ? 1 : parseEntries(textNow).length;
       if (!count) return;
       box.input.readOnly = true;
       if (paste) paste.hidden = true;
       const timer = setTimeout(() => (slow.hidden = !hasShortLink(textNow)), 4000);
       let result;
       await add.run(async () => {
-        result = await ctx.act({ type: 'addPlaces', text: textNow, mode: shared ? 'share' : undefined });
+        result = await ctx.act({ type: 'addPlaces', text: textNow, mode: whole ? 'share' : undefined });
       }, `Adding ${places(count)}`);
       clearTimeout(timer);
       slow.hidden = true;
       box.input.readOnly = false;
       if (paste) paste.hidden = false;
       if (!result) {
-        if (shared) ctx.store.setDraft(DRAFT, [draft, textNow].filter(Boolean).join('\n'));
+        if (whole) ctx.store.setDraft(DRAFT, [draft, textNow].filter(Boolean).join('\n'));
         return;
       }
-      const failed = result.failed.map((f) => f.input).join('\n');
-      if (failed) ctx.store.setDraft(DRAFT, failed);
-      else if (!shared) ctx.store.clearDraft(DRAFT);
+      const left = [shared ? draft : '', ...result.failed.map((f) => f.input)].filter(Boolean).join('\n');
+      if (left) ctx.store.setDraft(DRAFT, left);
+      else ctx.store.clearDraft(DRAFT);
       if (!closed) outcome(result);
     }
 
@@ -131,8 +138,8 @@ export function openAdd(ctx, { text, mode } = {}) {
       stop = () => {};
     };
     changed();
-    if (shared && value === text) submit();
-    else focus(box.input);
+    // No keyboard over shared text: it only needs the tap on Add.
+    focus(shared && value === text ? add.button : box.input);
   }
 
   function outcome(result) {
@@ -143,8 +150,14 @@ export function openAdd(ctx, { text, mode } = {}) {
       ctx.state().mode === 'local' ? ids.map(find).filter((p) => p && !p.removedAt && p.lookup && p.name === PENDING_NAME) : [];
     const needNames = nameless().map((p) => p.id);
     const restored = new Set();
-    const fields = new Map();
+    const fields = new Map(); // id -> the name field, kept while the sheet is drawn again
     dirty = () => [...fields.values()].some((f) => f.value.trim());
+    // Every way out that would drop a typed name asks first.
+    const leave = async (go) => {
+      if (dirty() && (await ask({ title: 'Leave without saving?', primary: 'Keep editing', other: 'Leave' })) !== 'other') return;
+      fields.clear();
+      go();
+    };
 
     const line = (lead, text, extra) => h('div', { class: 'result-item' }, lead, h('div', null, text), extra);
 
@@ -157,9 +170,8 @@ export function openAdd(ctx, { text, mode } = {}) {
 
     function namesPart() {
       if (!needNames.length) return null;
-      fields.clear();
       const rows = needNames.map(find).filter(Boolean).map((p, i) => {
-        const field = P.field({ label: `Name for link ${i + 1}`, maxLength: 120 });
+        const field = fields.get(p.id) ?? P.field({ label: `Name for link ${i + 1}`, maxLength: 120 });
         fields.set(p.id, field);
         return h('div', { class: 'named-link' }, h('p', { class: 'quiet small link-text', text: p.url }), field.el);
       });
@@ -204,7 +216,7 @@ export function openAdd(ctx, { text, mode } = {}) {
               }),
               `back-${place.id}`,
             );
-      const done = (kind) => keyed(P.button({ label: 'Done', kind, onClick: () => sheet.close() }), 'done');
+      const done = (kind) => keyed(P.button({ label: 'Done', kind, onClick: () => leave(() => sheet.close()) }), 'done');
       redraw(
         sheet.body,
         added.length
@@ -251,7 +263,7 @@ export function openAdd(ctx, { text, mode } = {}) {
                   h('p', { class: 'field-error' }, icon('warning', { size: 20 }), h('span', { text: f.message })),
                 ),
               ),
-              keyed(P.button({ label: 'Try these again', onClick: () => entry(result.failed.map((f) => f.input).join('\n')) }), 'retry'),
+              keyed(P.button({ label: 'Try these again', onClick: () => leave(() => entry(result.failed.map((f) => f.input).join('\n'))) }), 'retry'),
             )
           : null,
         ids.map(find).filter(Boolean).length
@@ -262,11 +274,12 @@ export function openAdd(ctx, { text, mode } = {}) {
                 P.button({
                   label: 'Add details',
                   kind: needNames.length ? 'secondary' : 'primary',
-                  onClick: () => {
-                    const list = ids.filter(find);
-                    sheet.close();
-                    openDetails(ctx, list);
-                  },
+                  onClick: () =>
+                    leave(() => {
+                      const list = ids.filter(find);
+                      sheet.close();
+                      openDetails(ctx, list);
+                    }),
                 }),
                 'details',
               ),
@@ -302,48 +315,68 @@ export function openDetails(ctx, ids) {
     const id = list[index];
     const place = ctx.db().places.find((p) => p.id === id && !p.removedAt);
     if (!place) return next();
-    const base = { cuisines: listed(CUISINES, place.cuisines), price: place.price, occasions: listed(OCCASIONS, place.occasions) };
+    const tags = (of) => ({ cuisines: listed(CUISINES, of.cuisines), price: of.price, occasions: listed(OCCASIONS, of.occasions) });
+    let record = place; // the version the chips are based on
+    let base = tags(place);
+    let clash = null;
     const chips = {
       cuisines: P.chipGroup({ legend: 'Cuisine', multiple: true, options: withExtras(CUISINES, base.cuisines), value: base.cuisines }),
       price: P.chipGroup({ legend: 'Price each', options: PRICES.map(([value, label, hint]) => ({ value, label, hint })), value: base.price }),
       occasions: P.chipGroup({ legend: 'Occasion', multiple: true, options: withExtras(OCCASIONS, base.occasions), value: base.occasions }),
     };
-    const changes = () => {
+    const mine = () => {
       const out = {};
       for (const [key, group] of Object.entries(chips)) {
         const value = group.value;
-        const same = Array.isArray(value)
-          ? value.length === base[key].length && value.every((v) => base[key].includes(v))
-          : value === base[key];
-        if (!same) out[key] = value;
+        // The same choice tapped in another order is not a change.
+        const same = Array.isArray(value) && value.length === base[key].length && value.every((v) => base[key].includes(v));
+        out[key] = same ? base[key] : value;
       }
       return out;
     };
+    const changes = () => mergeEdit(base, mine(), base).changes;
     dirty = () => Object.keys(changes()).length > 0;
     const last = index === list.length - 1;
-    const save = saveControl(ctx, {
-      label: last ? 'Done' : 'Next',
-      onClick: async () => {
-        const todo = changes();
-        if (Object.keys(todo).length) {
-          const ok = await save.run(async () => {
-            const now = () => ctx.db().places.find((p) => p.id === id);
-            try {
-              await ctx.act({ type: 'editPlace', id, rev: now().rev, changes: todo });
-            } catch (error) {
-              if (error.code !== 'conflict' || !error.current) throw error;
-              await ctx.act({ type: 'editPlace', id, rev: error.current.rev, changes: todo });
-            }
-          });
-          if (!ok) return;
+    const top = h('div', { class: 'edit-conflict' });
+    const save = saveControl(ctx, { label: last ? 'Done' : 'Next', onClick: () => submit() });
+    async function submit() {
+      const todo = changes();
+      for (const key of clash?.keepTheirs() ?? []) delete todo[key];
+      if (!Object.keys(todo).length) return next();
+      let refused = null;
+      const ok = await save.run(async () => {
+        try {
+          await ctx.act({ type: 'editPlace', id, rev: record.rev, changes: todo });
+        } catch (error) {
+          if (error.code !== 'conflict' || !error.current) throw error;
+          refused = error.current;
         }
-        next();
-      },
-    });
+      });
+      if (!ok) return;
+      if (!refused) return next();
+      const theirs = tags(refused);
+      clash = conflictChoice(ctx.name(otherOf(ctx)), {
+        labels: { cuisines: 'Cuisine', price: 'Price each', occasions: 'Occasion' },
+        base,
+        mine: mine(),
+        theirs,
+        kept: clash?.keepTheirs(),
+        say: (key, value) => (key === 'price' ? '฿'.repeat(value ?? 0) : value.join(', ')),
+        adopt: (key, value) => (chips[key].value = value),
+      });
+      record = refused;
+      base = theirs;
+      if (!clash) return submit(); // they changed other things: nothing to choose
+      mount(top, clash.el);
+      save.setLabel('Save this version');
+      sheet.scroll.scrollTop = 0;
+      focus(clash.el);
+    }
     const skip = P.button({ label: 'Skip', kind: 'plain', onClick: () => next() });
     sheet.setTitle(place.name);
     sheet.setContent(
       list.length > 1 ? h('p', { class: 'step-count', text: `${index + 1} of ${list.length}` }) : null,
+      top,
       chips.cuisines.el,
       chips.price.el,
       chips.occasions.el,

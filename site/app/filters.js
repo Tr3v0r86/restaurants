@@ -96,7 +96,7 @@ export function wheelSet(db, prefs) {
   const filters = prefs.filters;
   const listed = picked.length ? picked : named.filter((p) => matches(db, p, filters));
   const skipped = prefs.notTonight;
-  const ticked = (p) => picked.length > 0 || prefs.isTicked(p.id);
+  const ticked = (p) => prefs.isTicked(p.id);
   const on = listed.filter((p) => !skipped.has(p.id) && ticked(p));
   return {
     named,

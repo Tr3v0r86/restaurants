@@ -357,7 +357,7 @@ export function wheelSlices(items) {
 | Plan removed | Plan removed | Undo |
 | Place removed | Removed Sorellina | Undo |
 | Fell through | Marked as fell through | Undo |
-| We went, form closed | Saved. You can review it later | Undo |
+| We went, form closed | Saved. You can review it later | Undo, only when this We went made the visit |
 | Visit removed | Visit removed | Undo |
 | Review saved | Review saved | none |
 | Not tonight | Kaiju is out until tomorrow | Undo |
@@ -658,8 +658,16 @@ Done: title "Alex can join now", text "Send Alex this private link. Anyone who h
 - Plain "Start again" clears both people's picks. It resets by itself the next day.
 - In phone-only mode it is passed between hands: after "Done picking", the sheet says "Now pass the phone to Alex" with primary "Alex is ready", and hides the first picks.
 
-**14.8 Someone changed it first.** When saving an edit is refused because the other person changed the same thing: the form stays, with a `warning` line "Alex changed this while you were editing." and, for each field that differs, both values as a two-way choice, "Yours" and "Alex's". Primary "Save this version".
+**14.8 Someone changed it first.** When saving an edit is refused because the other person changed the same thing: the form stays, with a `warning` line "Alex changed this while you were editing." and, for each field that differs, both values as a two-way choice, "Yours" and "Alex's". Primary "Save this version". The plan form, Edit place and a visit's date and cost all work this way. A plan that has since been cancelled or gone to is not saved over: the form says "This plan was cancelled, so your changes were not saved." or "This dinner has already happened, so the plan was not changed.", and Save is off.
 
 **14.9 The spin says what is in it.** The On the wheel sheet starts with one line: "12 match your filters, 11 are on the wheel." and ends with plain "Start over", which clears filters, ticks and not-tonights.
 
 **14.10 A removed place added again.** In the Add result: "You removed these before", each with "Bring back".
+
+**14.11 Shared text is never saved by itself.** What arrives from another app, or in a `?text=` address, fills the Add box and waits for a tap on "Add". Text holding a private link is dropped with the toast "That is a private link. It was not added."
+
+**14.12 Leaving things.** "Done", "Add details" and "Try these again" ask "Leave without saving?" while a name typed in the Add result is unsaved. Quick details asks as in 14.8. After "Forget this phone", Back and reload never reconnect: only a link opened or pasted anew does.
+
+**14.13 Covered things.** On Tonight a toast takes its own strip above the tab bar, so it covers no control. While the winner is up, what it covers cannot be focused; the tab bar still can. A sheet's close button sits below the curved top edge on phones and shows its ring only for the keyboard.
+
+**14.14 A new version.** An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo), followed by one reload; otherwise at the next launch.

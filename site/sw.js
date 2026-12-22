@@ -7,6 +7,10 @@ const VERSION = 'd425379f8202';
 const PREFIX = 'restaurants-shell-';
 const CACHE = PREFIX + VERSION;
 const WAIT_MS = 4000;
+// Where something shared into the app waits for the page. Not under PREFIX: it outlives a version.
+const SHARE = 'restaurants-share';
+// A private link, however it was encoded. It is never stored and never sent on. main.js has the same.
+const SECRET = /github_pat_|(#|%23)repo(=|%3D)|(#|&|%23|%26)token(=|%3D)/i;
 
 const SHELL = [
   './',
@@ -77,7 +81,7 @@ self.addEventListener('install', (event) => {
       const cache = await caches.open(CACHE);
       // Past the browser's own cache, so one version is never made of two.
       await cache.addAll([...files].map((url) => new Request(url, { cache: 'reload' })));
-      await self.skipWaiting();
+      // No skipWaiting: an open page keeps the version it started with until it says it is idle.
     })(),
   );
 });
@@ -94,11 +98,38 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function fresh(request) {
+self.addEventListener('message', (event) => {
+  if (event.data !== 'activate') return;
+  event.waitUntil(
+    (async () => {
+      // A second window may be in the middle of something: then the next launch brings the version.
+      if ((await self.clients.matchAll({ type: 'window' })).length <= 1) await self.skipWaiting();
+    })(),
+  );
+});
+
+// The Android share target posts here. The text stays on this phone, and the page is sent to a clean address.
+async function receive(request) {
+  try {
+    const form = await request.formData();
+    const [title, text, url] = ['title', 'text', 'url'].map((key) => String(form.get(key) ?? '').trim());
+    // Maps sends the name and the link in either field; the link must come once.
+    const whole = [title, text, url && !text.includes(url) ? url : ''].filter(Boolean).join('\n');
+    if (whole) {
+      const cache = await caches.open(SHARE);
+      await cache.put(new URL('shared', scope).href, new Response(JSON.stringify(SECRET.test(whole) ? { refused: true } : { text: whole })));
+    }
+  } catch {
+    // Unreadable: the page just opens.
+  }
+  return Response.redirect(PAGE, 303);
+}
+
+async function fresh(url) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), WAIT_MS);
   try {
-    return await fetch(request.url, { cache: 'no-cache', signal: abort.signal, credentials: 'same-origin' });
+    return await fetch(url, { cache: 'no-cache', signal: abort.signal, credentials: 'same-origin' });
   } finally {
     clearTimeout(timer);
   }
@@ -106,11 +137,11 @@ async function fresh(request) {
 
 // The page comes from the network, unless it has moved on from the files held here: then the held
 // page is served with them, and the next version is fetched for next time.
-async function page(request) {
+async function page(url) {
   const cache = await caches.open(CACHE);
   const held = await cache.match(PAGE);
   try {
-    const answer = await fresh(request);
+    const answer = await fresh(url);
     if (!answer.ok) return held ?? answer;
     if (!held) return answer;
     if ((await answer.clone().text()) === (await held.clone().text())) return answer;
@@ -129,13 +160,16 @@ async function file(request, url) {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
   const url = new URL(request.url);
   url.hash = '';
   if (request.mode === 'navigate') {
     url.search = '';
-    if (url.href === PAGE || url.href === INDEX) event.respondWith(page(request));
+    if (url.href !== PAGE && url.href !== INDEX) return;
+    // The query never goes to the host: it may hold what was shared.
+    if (request.method === 'GET') event.respondWith(page(url.href));
+    else if (request.method === 'POST') event.respondWith(receive(request));
     return;
   }
+  if (request.method !== 'GET') return;
   if (files.has(url.href)) event.respondWith(file(request, url.href));
 });

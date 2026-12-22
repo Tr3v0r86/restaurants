@@ -51,7 +51,7 @@ See `docs/DATA.md`: a static page, one shared rules module, and `db.json` in a p
 
 ## Offline and refresh
 
-- A service worker caches a versioned app shell only. It never caches GitHub answers and never touches `site/js/` or other paths on the domain.
+- A service worker caches a versioned app shell only. It never caches GitHub answers and never touches `site/js/` or other paths on the domain. A new version waits until the page is idle in the background. It also receives the Android share target (a POST), keeps the text on the phone and never sends it, or any page query, to the host.
 - The page stores the last good `db.json` with its time, and drafts separately. Offline banner: "Offline. Showing the list from 18:40." Reading, filtering and spinning work; saving is refused with the text kept.
 - Three different messages: offline, link no longer works, and first load failed.
 - Refresh on becoming visible, on reconnect, and every 30 s while visible. An answer older than a later save is thrown away. A refresh never redraws under a spin or an open form; it waits.

@@ -5,7 +5,7 @@ import { createAct } from './act.js';
 import { createHistory } from './history.js';
 import { didYouGo, formatDate, msUntilNextDay, clockTime, today } from './dates.js';
 import { h, mount } from './dom.js';
-import { onSheetsChange, ask } from './sheet.js';
+import { onSheetsChange, sheetsOpen, ask } from './sheet.js';
 import { toast } from './toast.js';
 import { appShell, banner, button, deadKeyBanner, offlineBanner, peopleButton, staleBanner, tabBar, topBar } from './parts.js';
 import { createTonight } from './screens/tonight.js';
@@ -43,8 +43,17 @@ const stored = (key) => {
   }
 };
 
-// Something shared into the installed app arrives in the query. Take it, then clean the address,
-// keeping the private link after the #.
+// Read before anything writes history: a new address has no state, one reached by Back or reload has.
+const freshOpen = history.state === null;
+// Set by Forget this phone, until a link is connected again: old history entries must not do that.
+const FORGOTTEN = 'restaurants:forgotten:v1';
+// A private link, however it was encoded. sw.js has the same.
+const SECRET = /github_pat_|(#|%23)repo(=|%3D)|(#|&|%23|%26)token(=|%3D)/i;
+const SHARE_CACHE = 'restaurants-share';
+const REFUSED_SHARE = 'That is a private link. It was not added.';
+
+// Text in the query: an old install's share target, or a made address. Take it, then clean the
+// address, keeping the private link after the #.
 function takeShared() {
   const query = new URLSearchParams(location.search);
   const [title, text, url] = ['title', 'text', 'url'].map((key) => query.get(key)?.trim() ?? '');
@@ -55,7 +64,8 @@ function takeShared() {
 }
 
 let shared = takeShared();
-let joinLink = parseLink(location.hash);
+let joinLink = freshOpen || !stored(FORGOTTEN) ? parseLink(location.hash) : null;
+if (!joinLink && location.hash && stored(FORGOTTEN)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
 // A new phone opening a link shows nothing until the link has answered, not the list it would replace.
 let joining = !!joinLink && !stored(KEYS.link);
 const store = createStore();
@@ -112,6 +122,16 @@ const ctx = {
   openReview: (visitId) => openReview(ctx, visitId),
   openSettings: (args = {}) => openSettings(ctx, args),
   openConnect: () => openConnect(ctx),
+  forgetPhone() {
+    addressLink = null;
+    const done = store.forget();
+    try {
+      storage.setItem(FORGOTTEN, '1');
+    } catch {
+      // Without storage nothing is remembered to reconnect with either.
+    }
+    return done;
+  },
   openFilters: () => openFilters(ctx),
   openWheelSheet: () => openWheelSheet(ctx),
   openShortlist: () => openShortlist(ctx),
@@ -282,11 +302,33 @@ function render() {
   }
 }
 
+// Shared text only fills the Add sheet; a tap there saves it.
 function openShared() {
   if (!shared || joining || refused) return;
   const text = shared;
   shared = '';
-  queueMicrotask(() => ctx.openAdd({ text, mode: 'share' }));
+  queueMicrotask(() => {
+    if (SECRET.test(text)) toast(REFUSED_SHARE);
+    else ctx.openAdd({ text, mode: 'share' });
+  });
+}
+
+// What the service worker kept from a share. Read once.
+async function takeKept() {
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    const key = new URL('./shared', location.href).href;
+    const kept = await (await cache.match(key))?.json();
+    if (!kept) return;
+    await cache.delete(key);
+    if (kept.refused) toast(REFUSED_SHARE);
+    else {
+      shared = kept.text;
+      render();
+    }
+  } catch {
+    // No cache storage here.
+  }
 }
 
 // ---- the private link ----
@@ -317,7 +359,7 @@ function showRefused() {
       hideRefused();
     },
     local: async () => {
-      if (store.getState().mode === 'github') await store.forget();
+      if (store.getState().mode === 'github') await ctx.forgetPhone();
       dropFromAddress();
       hideRefused();
     },
@@ -352,18 +394,30 @@ async function openLink(link) {
 // ---- events ----
 
 store.subscribe(render);
+store.subscribe(({ mode }) => {
+  if (mode !== 'github' || !stored(FORGOTTEN)) return;
+  try {
+    storage.removeItem(FORGOTTEN);
+  } catch {
+    // It stays; a fresh link still connects.
+  }
+});
 prefs.subscribe(render);
 onSheetsChange((count) => {
   if (!count) queueMicrotask(render);
 });
 
+let typed = false; // the last move was to a new address, not Back or Forward
+window.addEventListener('popstate', (event) => {
+  typed = event.state === null;
+  if (typed) return;
+  // An older entry may hold no link, or one this phone has since forgotten or replaced.
+  if (stored(FORGOTTEN)) dropFromAddress();
+  else if (store.getState().mode === 'github') keepInAddress();
+});
 window.addEventListener('hashchange', () => {
   const link = parseLink(location.hash);
-  if (link) openLink(link);
-});
-window.addEventListener('popstate', () => {
-  // An older history entry may hold an address without the link.
-  if (store.getState().mode === 'github' && !parseLink(location.hash)) keepInAddress();
+  if (link && typed) openLink(link);
 });
 window.addEventListener('online', () => {
   if (addressLink) openLink(addressLink);
@@ -405,5 +459,43 @@ if (joinLink) openLink(joinLink);
 else if (store.getState().mode === 'github') keepInAddress();
 store.startAuto();
 tick();
+takeKept();
 
-navigator.serviceWorker?.register('./sw.js').catch(() => {});
+// ---- a new version ----
+
+// The page runs one version whole. A new worker waits; it is let in only while the page is in the
+// background with nothing open, and the page then reloads once.
+const worker = navigator.serviceWorker;
+let registration = null;
+let controlled = !!worker?.controller;
+let outdated = false; // another version has taken over
+let updating = null;
+
+const idle = () =>
+  document.visibilityState === 'hidden' && !sheetsOpen() && !refused && !closeWinner && !ctx.spinning && !store.getState().saving
+  && !document.querySelector('.toast-action') && !document.activeElement?.matches('input, textarea');
+
+function maybeUpdate() {
+  clearTimeout(updating);
+  // Not at once: a page being left or reloaded is hidden too, and must not change under the next one.
+  updating = setTimeout(() => {
+    if (!idle()) return;
+    if (outdated) {
+      outdated = false;
+      location.reload();
+    } else registration?.waiting?.postMessage('activate');
+  }, 1000);
+}
+
+worker?.addEventListener('controllerchange', () => {
+  // The first worker taking an uncontrolled page is the same version.
+  if (controlled) outdated = true;
+  controlled = true;
+  maybeUpdate();
+});
+worker?.register('./sw.js').then((made) => {
+  registration = made;
+  made.addEventListener('updatefound', () => made.installing?.addEventListener('statechange', maybeUpdate));
+  maybeUpdate();
+}).catch(() => {});
+document.addEventListener('visibilitychange', maybeUpdate);

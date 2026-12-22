@@ -75,6 +75,8 @@ export function toast(message, { action, duration = 6000 } = {}) {
   setTimeout(() => {
     text.textContent = message;
     if (/[\u0E00-\u0E7F]/.test(message)) text.lang = 'th';
+    // The room Tonight leaves it, also for one that moves out of a closing sheet.
+    if (el.isConnected) document.documentElement.style.setProperty('--toast-room', `${el.offsetHeight + 12}px`);
   }, 30);
   current = api;
   run();

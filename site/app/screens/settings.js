@@ -127,7 +127,7 @@ export function openSettings(ctx, { part } = {}) {
     setAddress(null);
     await closed;
     setAddress(null);
-    await ctx.store.forget();
+    await ctx.forgetPhone();
   }
 
   function installPart() {

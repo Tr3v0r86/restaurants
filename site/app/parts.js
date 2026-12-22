@@ -583,6 +583,8 @@ export function openWinner({ place, meta, keenLine, lines = [], primary, pair = 
     ),
     h('div', { class: 'winner-actions' }, primary, pair.length ? buttonRow(...pair) : null, plain),
   );
+  // What the winner lies over cannot be reached by Tab or a screen reader; the tab bar still can.
+  let covered = [];
   const onKey = (event) => {
     if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) api.requestClose();
   };
@@ -593,6 +595,7 @@ export function openWinner({ place, meta, keenLine, lines = [], primary, pair = 
       if (closed) return;
       closed = true;
       removeEventListener('keydown', onKey);
+      for (const node of covered) node.inert = false;
       const end = () => {
         el.remove();
         if (returnFocus?.isConnected) focus(returnFocus);
@@ -607,6 +610,8 @@ export function openWinner({ place, meta, keenLine, lines = [], primary, pair = 
       onClose?.();
     },
   };
+  covered = [...host.children].filter((node) => !node.inert && !node.matches('.tabs, .panel, .app, .toast, .winner'));
+  for (const node of covered) node.inert = true;
   host.append(el);
   const actions = el.querySelector('.winner-actions');
   el.classList.toggle('loose', actions.offsetHeight > el.clientHeight * 0.6);

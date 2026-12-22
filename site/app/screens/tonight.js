@@ -47,6 +47,7 @@ export function createTonight(ctx) {
   };
 
   function spinState(spinning) {
+    ctx.spinning = spinning;
     if (spinning) release = ctx.store.hold();
     else {
       release?.();
