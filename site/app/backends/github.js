@@ -25,6 +25,7 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
   let state = readCache(); // {db, sha, etag, at}
   let writes = 0;
   let closed = false;
+  let trial = false; // during check(): nothing goes to storage until the store takes this backend
 
   function readCache() {
     try {
@@ -38,9 +39,14 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
 
   function keep(db, sha, etag) {
     state = { db, sha, etag, at: new Date(clock()).toISOString() };
-    if (closed) return;
+    persist();
+  }
+
+  function persist() {
+    if (closed || trial || !state) return;
+    const { db, sha, etag, at } = state;
     try {
-      storage.setItem(CACHE_KEY, JSON.stringify({ repo, text: serialize(db), sha, etag, at: state.at }));
+      storage.setItem(CACHE_KEY, JSON.stringify({ repo, text: serialize(db), sha, etag, at }));
     } catch {
       // No offline copy, nothing else lost.
     }
@@ -114,28 +120,64 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
 
   async function put(db, sha, message) {
     const body = JSON.stringify({ message, sha, content: toBase64(serialize(db)) });
-    const res = await call('/contents/db.json', { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
-    if (res.status === 409 || res.status === 422) return false;
-    if (res.status !== 200 && res.status !== 201) throw new StoreError('failed', 'GitHub gave an unexpected answer.');
-    const saved = await json(res);
+    let saved;
+    try {
+      const res = await call('/contents/db.json', { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+      if (res.status === 409 || res.status === 422) return false;
+      if (res.status !== 200 && res.status !== 201) {
+        throw new StoreError('failed', 'GitHub gave an unexpected answer.');
+      }
+      saved = await json(res);
+    } catch (error) {
+      // No answer, or a server error: GitHub may have saved it all the same. A refusal did not.
+      if (error.code !== 'denied' && error.code !== 'busy') error.unknown = true;
+      throw error;
+    }
     writes++;
-    keep(db, saved.content.sha, null);
+    keep(db, saved.content?.sha, null);
     return true;
   }
 
+  const unconfirmed = ({ code, until }) => {
+    const error = new StoreError(code, 'Could not confirm it was saved. Check before trying again.');
+    error.unconfirmed = true;
+    if (until) error.until = until;
+    return error;
+  };
+
+  // Actions carry their ids, so re-applying one that already landed changes nothing: that is how a save
+  // whose answer was lost is recognised.
   async function commit(change, message) {
+    let lost = null; // the error of a PUT that may or may not have been saved
+    let lostPuts = 0;
+    let lostReads = 0;
     const stillOpen = () => {
-      if (closed) throw new StoreError('failed', 'The connection changed. Nothing was saved.');
+      if (!closed) return;
+      throw lost ? unconfirmed(lost) : new StoreError('failed', 'The connection changed. Nothing was saved.');
     };
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
       if (attempt) await sleep(100 * attempt + Math.floor(random() * 300));
       stillOpen();
-      const base = await fetchState();
+      let base;
+      try {
+        base = await fetchState();
+      } catch (error) {
+        if (!lost) throw error;
+        if (++lostReads < 3) continue;
+        throw unconfirmed(error);
+      }
       const { db, result } = change(base.db);
       if (db === base.db) return { db, result };
       stillOpen();
-      if (await put(db, base.sha, message(result))) return { db, result };
+      try {
+        if (await put(db, base.sha, message(result))) return { db, result };
+      } catch (error) {
+        if (!error.unknown) throw error;
+        lost = error;
+        if (++lostPuts > 2) break;
+      }
     }
+    if (lost) throw unconfirmed(lost);
     throw new StoreError('conflict', 'The other phone keeps saving. Try again.');
   }
 
@@ -148,12 +190,18 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
     commit,
     /** Proves the token can read and write, by saving the file back unchanged. */
     async check() {
+      trial = true;
       for (let attempt = 0; attempt < 3; attempt++) {
         state = null;
         const db = await load();
         if (await put(db, state.sha, 'Check access')) return db;
       }
       throw new StoreError('conflict', 'The shared list is busy. Try again.');
+    },
+    /** The store has switched to this backend: keep its offline copy from now on. */
+    activate() {
+      trial = false;
+      persist();
     },
     close() {
       closed = true;

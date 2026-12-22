@@ -24,8 +24,18 @@ const isCoordinates = (text) => COORDINATES.test(text) || DMS_COORDINATES.test(t
 const UNIT_NUMBER = /^\d+(?:[\/-]\d+)*$/;
 const LOOKS_LIKE_ADDRESS = /^(?:\d+(?:[\/-]\d+)*[A-Za-z]?\s+\S|(?:Soi|Thanon|ซอย|ถนน))/iu;
 
+// Half an emoji (a truncated paste) would make encodeURIComponent throw.
+export const wellFormed = (text) => text.replace(/\p{Surrogate}/gu, '\uFFFD');
+
+/** A Maps feature id, lower-cased, or null for anything else. */
+export function featureId(value) {
+  return typeof value === 'string' && value.length <= 100 && /^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(value)
+    ? value.toLowerCase()
+    : null;
+}
+
 export function cleanName(text) {
-  return [...text.replace(/\s+/g, ' ').trim()].slice(0, MAX_NAME).join('').trim();
+  return [...wellFormed(text).replace(/\s+/g, ' ').trim()].slice(0, MAX_NAME).join('').trim();
 }
 
 export function parseEntries(text) {
@@ -97,7 +107,7 @@ export function parseMapsUrl(input) {
   if (path.includes('/placelists/') || /!4m\d+!11m\d+!2s/.test(path)) return { kind: 'list' };
 
   const ftid = url.searchParams.get('ftid');
-  const placeId = (/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i.exec(path)?.[1] ?? ftid)?.toLowerCase() ?? null;
+  const placeId = featureId(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i.exec(path)?.[1] ?? ftid);
 
   const place = /\/maps\/place\/([^/]+)/.exec(path);
   let text = place ? decode(place[1]) : null;

@@ -343,7 +343,8 @@ test('importDb only onto an unchanged seed, and replays', () => {
   const db = shared.db;
   shared.run(action);
   assert.equal(shared.db, db);
-  shared.add('Changed since');
+  // Both books count ids from 1; real ids are unique.
+  shared.run({ type: 'addPlaces', text: 'Changed since', ids: ['changed'] });
   assert.throws(() => shared.run(action), code('conflict'));
   assert.throws(() => book().run({ type: 'importDb', db: { version: 2 } }), code('bad_input'));
 });

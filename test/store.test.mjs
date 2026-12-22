@@ -461,7 +461,7 @@ test('a retried action reuses its ids, and a save that landed unheard does not a
   await settled(a);
   const action = { type: 'addPlaces', text: 'Once', ids: ['fixed'] };
   drop = true;
-  await assert.rejects(a.dispatch(action), code('offline'));
+  await a.dispatch(action); // every answer is lost; reading back shows it landed
   drop = false;
   await a.dispatch(action);
   assert.equal(hub.db.places.filter((p) => p.name === 'Once').length, 1);

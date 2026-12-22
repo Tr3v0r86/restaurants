@@ -57,7 +57,7 @@ function sentence(message) {
 }
 
 /** Looks up every pending link in a db object. Returns the new db and counts. */
-export async function resolveDb(db, { fetch, now = new Date() } = {}) {
+export async function resolveDb(db, { fetch, now = new Date(), rules = apply } = {}) {
   let next = validate(db);
   const counts = { found: 0, failed: 0 };
   const pending = next.places.filter((p) => p.lookup === 'pending');
@@ -69,7 +69,14 @@ export async function resolveDb(db, { fetch, now = new Date() } = {}) {
     } catch (error) {
       outcome = { ok: false, error: sentence(error.message) };
     }
-    next = apply(next, { type: 'resolvePlace', id, url, outcome }, { me: null, now }).db;
+    const settle = (result) => rules(next, { type: 'resolvePlace', id, url, outcome: result }, { me: null, now }).db;
+    try {
+      next = settle(outcome);
+    } catch {
+      // One bad answer fails that place only; the others are still saved.
+      outcome = { ok: false, error: sentence('') };
+      next = settle(outcome);
+    }
     counts[outcome.ok ? 'found' : 'failed']++;
   }
   return { db: validate(next), ...counts };

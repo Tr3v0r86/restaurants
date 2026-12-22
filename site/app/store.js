@@ -111,7 +111,11 @@ export function createStore({
   let holds = 0;
   let held = null;
   let firstLoad;
+  let attempts = 0; // rises with each connect and forget; an older connect gives up
+  const unsure = new Map(); // input -> the action sent for it, while its save is unconfirmed
   const listeners = new Set();
+  const lookupSince = new Map(); // when each pending lookup was first seen
+  const lookupKey = (place) => `${place.id} ${place.url}`;
   let snapshot;
   let shown = null;
 
@@ -154,6 +158,9 @@ export function createStore({
     problem = null;
     busyUntil = 0;
     lastSync = new Date(clock()).toISOString();
+    // A lookup that is over starts a new fast-polling window if it is retried.
+    const waiting = new Set((db?.places ?? []).filter((p) => p.lookup === 'pending' && !p.removedAt).map(lookupKey));
+    for (const key of lookupSince.keys()) if (!waiting.has(key)) lookupSince.delete(key);
   }
 
   function troubled(error) {
@@ -194,6 +201,7 @@ export function createStore({
     generation++;
     pending = [];
     held = null;
+    unsure.clear();
     busyUntil = 0;
     problem = null;
     shown = null;
@@ -244,7 +252,9 @@ export function createStore({
     if (!confirmed) await firstLoad;
     if (gen !== generation) throw new StoreError('failed', 'The connection changed. Try again.');
     if (!confirmed) throw new StoreError(problem?.code ?? 'failed', problem?.message ?? 'The list has not loaded yet.');
-    const action = structuredClone(complete(input));
+    // The same thing submitted again after an unconfirmed save goes with the same ids.
+    const key = JSON.stringify(input);
+    const action = structuredClone(unsure.get(key) ?? complete(input));
     const ctx = { me, now: new Date(clock()).toISOString(), newId: uuid };
     // Refuse bad input at once, before anything is shown or sent.
     apply(snapshot.db ?? confirmed, action, ctx);
@@ -259,13 +269,20 @@ export function createStore({
         if (gen === generation) {
           epoch++;
           succeeded(db);
+          unsure.delete(key);
         }
         return result;
       } catch (error) {
         if (gen === generation) {
           epoch++;
           confirmed = backend.current() ?? confirmed;
-          troubled(error);
+          if (error.unconfirmed) {
+            unsure.set(key, action);
+            error.action = structuredClone(action);
+          }
+          if (STATUS_CODES.includes(error.code)) troubled(error);
+          // A rule said no after a good read, so the connection works (and the discarded refresh is not missed).
+          else if (error instanceof StoreError && backend.current()) succeeded(backend.current());
         }
         throw error;
       } finally {
@@ -294,6 +311,7 @@ export function createStore({
     const key = typeof token === 'string' ? token.trim() : '';
     if (!validRepo(name)) throw new StoreError('bad_input', 'The repo looks like owner/name.');
     if (!/^[\x21-\x7e]{1,300}$/.test(key)) throw new StoreError('bad_input', 'Paste the whole token.');
+    const attempt = ++attempts;
     if (creds && creds.repo === name && creds.token === key) {
       await connect({ me: person });
       await refresh();
@@ -301,11 +319,16 @@ export function createStore({
     }
     const next = github({ repo: name, token: key });
     const db = await next.check();
+    if (attempt !== attempts) {
+      next.close();
+      throw new StoreError('failed', 'The connection changed. Try again.');
+    }
     creds = { repo: name, token: key, me: person };
     me = person;
     write(KEYS.link, JSON.stringify(creds));
     write(KEYS.me, me);
     use(next);
+    next.activate();
     succeeded(db);
     firstLoad = Promise.resolve();
     emit();
@@ -320,6 +343,7 @@ export function createStore({
   }
 
   async function forget() {
+    attempts++;
     const wasShared = backend.mode === 'github';
     creds = null;
     drafts = {};
@@ -352,14 +376,13 @@ export function createStore({
   // ---- automatic refresh ----
   let auto = null;
   let timer = null;
-  const lookupSince = new Map();
 
   function delay() {
     const now = clock();
     let fast = false;
     for (const place of backend.mode === 'github' ? confirmed?.places ?? [] : []) {
       if (place.lookup !== 'pending' || place.removedAt) continue;
-      const key = `${place.id} ${place.url}`;
+      const key = lookupKey(place);
       if (!lookupSince.has(key)) lookupSince.set(key, now);
       if (now - lookupSince.get(key) < FAST_FOR_MS) fast = true;
     }

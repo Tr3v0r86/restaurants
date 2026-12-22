@@ -1,7 +1,9 @@
 // Pure rules over db.json: apply(db, action, ctx) -> {db, result}. See docs/DATA.md.
 import { areaFor } from './area.js';
 import { addDays, isDate, isTime, today } from './dates.js';
-import { cleanName, isAllowed, isShortLink, normaliseUrl, parseEntries, parseMapsUrl, searchUrl } from './maps.js';
+import {
+  cleanName, featureId, isAllowed, isShortLink, normaliseUrl, parseEntries, parseMapsUrl, searchUrl, wellFormed,
+} from './maps.js';
 
 export const LIMITS = {
   name: 120, address: 300, area: 60, url: 2000, note: 1000, line: 280, orderAgain: 200, phone: 40, people: 30,
@@ -51,14 +53,20 @@ const clip = (text, max) => [...text].slice(0, max).join('').trim();
 function text(value, max, label) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') throw bad(`${label} must be text.`);
-  const trimmed = value.trim();
+  const trimmed = wellFormed(value).trim();
   if (length(trimmed) > max) throw new StoreError('limit', `${label} is too long (${max} characters at most).`);
   return trimmed || null;
 }
 
 function link(value, label) {
   const url = text(value, LIMITS.url, label);
-  if (url !== null && !/^https?:\/\/\S+$/i.test(url)) throw bad(`${label} must start with http or https.`);
+  if (url === null) return null;
+  if (!/^https?:\/\/\S+$/i.test(url)) throw bad(`${label} must start with http or https.`);
+  try {
+    new URL(url);
+  } catch {
+    throw bad(label === 'Maps link' ? 'That is not a Google Maps link.' : `${label} is not a valid link.`);
+  }
   return url;
 }
 
@@ -240,14 +248,27 @@ const ACTIONS = {
     if (has('price')) next.price = whole(changes.price, 1, 4, 'Price');
 
     let newLink = false;
+    let areaDropped = false;
+    // The address (and an area read from it) belonged to the old link, unless this edit brings its own.
+    const dropOldAddress = () => {
+      if (place.source !== 'link' || next.address !== place.address) return;
+      next.address = null;
+      if (place.area !== null && place.area === areaFor(place.address)) {
+        next.area = null;
+        areaDropped = true;
+      }
+    };
     if (has('url')) {
       const given = link(changes.url, 'Maps link');
       const url = given === null ? null : normaliseUrl(given);
+      if (url !== null && length(url) > LIMITS.url) throw new StoreError('limit', 'That link is too long.');
       if (url === null) {
+        dropOldAddress();
         Object.assign(next, { url: searchUrl(next.name), source: 'typed', googlePlaceId: null, lookup: null, lookupError: null });
       } else if (url !== normaliseUrl(place.url)) {
         if (!isAllowed(new URL(url))) throw bad('That is not a Google Maps link.');
         newLink = true;
+        dropOldAddress();
         Object.assign(next, { url, source: 'link', googlePlaceId: null, lookup: null, lookupError: null });
         if (isShortLink(url)) {
           next.lookup = 'pending';
@@ -273,7 +294,9 @@ const ACTIONS = {
       else if (!newLink) Object.assign(next, { lookup: null, lookupError: null });
     }
 
-    if (has('area')) next.area = text(changes.area, LIMITS.area, 'Area');
+    const area = has('area') ? text(changes.area, LIMITS.area, 'Area') : undefined;
+    // A form sends the old area back unchanged; that is not the user choosing it for the new link.
+    if (area !== undefined && !(areaDropped && area === place.area)) next.area = area;
     // A new address moves the area, unless someone had typed one by hand.
     else if (next.address !== place.address && (place.area === null || place.area === areaFor(place.address))) {
       next.area = areaFor(next.address);
@@ -367,9 +390,12 @@ const ACTIONS = {
     const spend = whole(action.spend, 0, LIMITS.spend, 'Spend');
     plan ??= db.plans.find((p) => p.placeId === place.id && p.date === day && p.status === 'planned') ?? null;
 
+    // A live visit (the plan's, else that day's) comes before reviving a removed one.
+    const own = plan ? db.visits.filter((v) => v.planId === plan.id) : [];
     let visit =
-      (plan && db.visits.find((v) => v.planId === plan.id)) ??
-      db.visits.find((v) => v.placeId === place.id && v.date === day && !v.removedAt);
+      own.find((v) => !v.removedAt) ??
+      db.visits.find((v) => v.placeId === place.id && v.date === day && !v.removedAt) ??
+      own[0];
     if (visit) {
       const next = { ...visit, removedAt: null, planId: visit.planId ?? plan?.id ?? null, date: day, spend: spend ?? visit.spend };
       if (differs(next, visit)) Object.assign(visit, next, { rev: visit.rev + 1 });
@@ -380,9 +406,13 @@ const ACTIONS = {
       };
       db.visits.push(visit);
     }
-    if (plan && plan.status !== 'went') {
-      plan.status = 'went';
-      plan.rev++;
+    if (plan) {
+      // A second plan for a dinner that already has its visit is a duplicate, not another dinner.
+      const status = visit.planId === plan.id ? 'went' : 'cancelled';
+      if (plan.status !== status) {
+        plan.status = status;
+        plan.rev++;
+      }
     }
     return visit;
   },
@@ -397,6 +427,10 @@ const ACTIONS = {
     if (changes.spend !== undefined) next.spend = whole(changes.spend, 0, LIMITS.spend, 'Spend');
     if (!differs(next, visit)) return visit;
     checkRev(visit, action.rev);
+    if (next.date !== visit.date) {
+      const twin = db.visits.find((v) => v !== visit && !v.removedAt && v.placeId === visit.placeId && v.date === next.date);
+      if (twin) throw new StoreError('duplicate', 'That dinner is already recorded.', structuredClone(twin));
+    }
     next.rev++;
     Object.assign(visit, next);
     return visit;
@@ -492,13 +526,13 @@ const ACTIONS = {
     place.rev++;
     if (!outcome?.ok) {
       place.lookup = 'failed';
-      place.lookupError = clip(String(outcome?.error ?? 'The link could not be read.'), LIMITS.line);
+      place.lookupError = clip(String(outcome?.error ?? ''), LIMITS.line) || 'The link could not be read.';
       return place;
     }
     if (place.name === PENDING_NAME) place.name = cleanName(String(outcome.name ?? '')) || PENDING_NAME;
     place.address ??= outcome.address ? clip(outcome.address, LIMITS.address) || null : null;
     place.area ??= areaFor(place.address);
-    place.googlePlaceId = outcome.placeId ?? null;
+    place.googlePlaceId = featureId(outcome.placeId);
     place.lookup = null;
     place.lookupError = null;
     if (place.removedAt) return place;
@@ -532,6 +566,7 @@ function merge(db, first, second) {
   for (const record of [...db.plans, ...db.visits]) {
     if (record.placeId === drop.id) Object.assign(record, { placeId: keep.id, rev: record.rev + 1 });
   }
+  mergeVisits(db, keep.id);
   for (const day of Object.values(db.shortlists)) {
     for (const list of [day.a, day.b]) {
       if (list) list.placeIds = [...new Set(list.placeIds.map((id) => (id === drop.id ? keep.id : id)))];
@@ -539,6 +574,28 @@ function merge(db, first, second) {
   }
   db.places = db.places.filter((p) => p !== drop);
   return keep;
+}
+
+// One live visit per day. The older (saved first) takes what it lacks from the newer. Where one person
+// reviewed both differently, both stay, so no review is lost.
+function mergeVisits(db, placeId) {
+  const byDay = new Map();
+  for (const visit of db.visits.filter((v) => v.placeId === placeId && !v.removedAt)) {
+    const older = byDay.get(visit.date);
+    const clash = (p) => older.reviews[p] && visit.reviews[p] &&
+      differs({ ...older.reviews[p], updatedAt: 0 }, { ...visit.reviews[p], updatedAt: 0 });
+    if (!older || PERSONS.some(clash)) {
+      if (!older) byDay.set(visit.date, visit);
+      continue;
+    }
+    for (const p of PERSONS) older.reviews[p] ??= visit.reviews[p];
+    older.spend ??= visit.spend;
+    older.planId ??= visit.planId;
+    older.rev++;
+    db.visits = db.visits.filter((v) => v !== visit);
+    const spare = db.plans.find((p) => p.id === visit.planId && p.id !== older.planId);
+    if (spare?.status === 'went') Object.assign(spare, { status: 'cancelled', rev: spare.rev + 1 });
+  }
 }
 
 /**
@@ -552,6 +609,12 @@ export function apply(db, action, ctx) {
   const result = handler(next, action, ctx);
   if (!differs(next, db)) return { db, result: structuredClone(result) };
   if (action.type !== 'resolvePlace') next.seeded = false;
+  // The last gate: nothing that would fail to load again may reach storage or GitHub.
+  try {
+    validate(next);
+  } catch {
+    throw bad('That could not be saved: something in it is not valid.');
+  }
   return { db: next, result: structuredClone(result) };
 }
 
