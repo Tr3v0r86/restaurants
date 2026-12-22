@@ -3,13 +3,13 @@
 //
 // One version is one complete set of files. VERSION is the fingerprint of SHELL; the test in
 // test/sw.test.mjs fails, and prints the new value, whenever a shell file has changed.
-const VERSION = '32e61617da54';
+const VERSION = '2c95fbebd613';
 const PREFIX = 'restaurants-shell-';
 const CACHE = PREFIX + VERSION;
 const WAIT_MS = 4000;
 // Where something shared into the app waits for the page. Not under PREFIX: it outlives a version.
 const SHARE = 'restaurants-share';
-// A private link, however it was encoded. It is never stored and never sent on. main.js has the same.
+// A private link, however it was encoded. It is never stored and never sent on. app/store.js has the same.
 const SECRET = /github_pat_|(#|%23)repo(=|%3D)|(#|&|%23|%26)token(=|%3D)/i;
 
 const SHELL = [
@@ -116,7 +116,9 @@ self.addEventListener('message', (event) => {
   event.waitUntil(
     (async () => {
       // A second window may be in the middle of something: then the next launch brings the version.
-      if ((await self.clients.matchAll({ type: 'window' })).length <= 1) await self.skipWaiting();
+      // A waiting worker controls none of them, and the origin's other pages are not the app's.
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (windows.filter((client) => client.url.startsWith(PAGE)).length <= 1) await self.skipWaiting();
     })(),
   );
 });

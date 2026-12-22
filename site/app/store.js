@@ -37,6 +37,8 @@ const SLOW_MS = 30_000;
 const FAST_MS = 5_000;
 const FAST_FOR_MS = 120_000;
 const STATUS_CODES = ['offline', 'denied', 'busy', 'failed'];
+/** Text holding a private link, however it was encoded. It is never written to a draft. sw.js has the same. */
+export const SECRET = /github_pat_|(#|%23)repo(=|%3D)|(#|&|%23|%26)token(=|%3D)/i;
 
 /** '#repo=owner/name&token=…&me=a' -> {repo, token, me}, or null. */
 export function parseLink(hash) {
@@ -493,6 +495,7 @@ export function createStore({
     hold,
     getDraft: (key) => structuredClone(drafts[key] ?? null),
     setDraft(key, value) {
+      if (SECRET.test(JSON.stringify(value))) return; // what was there before stays
       drafts = { ...drafts, [key]: structuredClone(value) };
       write(KEYS.drafts, JSON.stringify(drafts));
     },

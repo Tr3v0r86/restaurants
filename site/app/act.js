@@ -10,11 +10,12 @@ const named = (db, id) => db?.places.find((p) => p.id === id)?.name ?? 'the plac
  */
 export function toastFor(action, result, before, now) {
   const { type } = action;
+  // A retry of a save whose answer was lost is answered with the record as it is now. If it has moved
+  // on since this action landed, Undo would overwrite what came after.
+  const moved = result?.rev > (action.rev ?? 0) + 1;
+  const offer = (toast, undo) => (moved ? { toast } : { toast, undo });
   if (type === 'savePlan') {
-    return {
-      toast: plannedFor(result.date, now),
-      undo: { type: 'editPlan', id: result.id, rev: result.rev, changes: { status: 'cancelled' } },
-    };
+    return offer(plannedFor(result.date, now), { type: 'editPlan', id: result.id, rev: result.rev, changes: { status: 'cancelled' } });
   }
   if (type === 'editPlan') {
     const old = before?.plans.find((p) => p.id === action.id);
@@ -23,12 +24,12 @@ export function toastFor(action, result, before, now) {
     const undo = { type: 'editPlan', id: result.id, rev: result.rev, changes: back };
     // A second tap on the same change: its Undo would only "restore" what the first had done.
     if (action.changes.status && action.changes.status === old.status) return {};
-    if (action.changes.status === 'cancelled') return { toast: 'Plan removed', undo };
+    if (action.changes.status === 'cancelled') return offer('Plan removed', undo);
     if (action.changes.status) return {};
-    return result.rev === old.rev ? {} : { toast: plannedFor(result.date, now), undo };
+    return result.rev === old.rev ? {} : offer(plannedFor(result.date, now), undo);
   }
-  if (type === 'removePlace') return { toast: `Removed ${named(before, action.id)}`, undo: { type: 'restorePlace', id: action.id } };
-  if (type === 'removeVisit') return { toast: 'Visit removed', undo: { type: 'restoreVisit', id: action.id } };
+  if (type === 'removePlace') return offer(`Removed ${named(before, action.id)}`, { type: 'restorePlace', id: action.id });
+  if (type === 'removeVisit') return offer('Visit removed', { type: 'restoreVisit', id: action.id });
   if (type === 'saveReview') return { toast: 'Review saved' };
   return {};
 }

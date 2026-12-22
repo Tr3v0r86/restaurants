@@ -6,7 +6,8 @@ import vm from 'node:vm';
 import { seedDb } from '../site/app/core.js';
 import { wheelSet } from '../site/app/filters.js';
 import { createPrefs } from '../site/app/prefs.js';
-import { LIST } from './helpers.mjs';
+import { createStore, KEYS } from '../site/app/store.js';
+import { LIST, memory, seedFetch } from './helpers.mjs';
 
 test('select none empties a wheel made from the shortlist', () => {
   const db = seedDb(LIST);
@@ -18,9 +19,23 @@ test('select none empties a wheel made from the shortlist', () => {
   assert.equal(wheelSet(db, prefs).on.length, 0);
 });
 
+test('text holding a private link is never written to a draft', () => {
+  const storage = memory();
+  const store = createStore({ storage, fetch: seedFetch });
+  store.setDraft('add', 'Somsak');
+  const link = 'https://example.test/restaurants/#repo=owner/data&token=github_pat_SECRET&me=b';
+  for (const text of [link, `Somsak\n${link}`, `look ${encodeURIComponent(link)}`, { note: '#token=abc&repo=o/r' }]) {
+    store.setDraft('add', text);
+    store.setDraft('other', text);
+    assert.ok(!/SECRET|token/.test(storage.getItem(KEYS.drafts)), 'written to storage');
+    assert.equal(store.getDraft('add'), 'Somsak');
+    assert.equal(store.getDraft('other'), null);
+  }
+});
+
 const BASE = 'https://example.test/restaurants/';
 
-function worker({ windows = 1 } = {}) {
+function worker({ windows = [BASE] } = {}) {
   const handlers = {};
   const log = { fetched: [], skipped: 0, kept: [] };
   const cache = {
@@ -31,7 +46,8 @@ function worker({ windows = 1 } = {}) {
     location: { href: `${BASE}sw.js` },
     addEventListener: (type, fn) => (handlers[type] = fn),
     skipWaiting: async () => log.skipped++,
-    clients: { matchAll: async () => Array(windows).fill({}), claim: async () => {} },
+    // A waiting worker controls no window: it is told of one only when it asks for uncontrolled ones too.
+    clients: { matchAll: async (options) => (options?.includeUncontrolled ? windows.map((url) => ({ url })) : []), claim: async () => {} },
     registration: { update: async () => {} },
   };
   class Request {
@@ -73,9 +89,13 @@ test('a new worker waits until the only window asks', async () => {
   const one = worker();
   await one.extend('message', { data: 'activate' });
   assert.equal(one.log.skipped, 1);
-  const two = worker({ windows: 2 });
+  const two = worker({ windows: [BASE, `${BASE}#repo=o/r`] });
   await two.extend('message', { data: 'activate' });
   assert.equal(two.log.skipped, 0, 'another window may be busy');
+  // The origin is shared with the main site: its windows are not the app's.
+  const other = worker({ windows: [BASE, 'https://example.test/about/'] });
+  await other.extend('message', { data: 'activate' });
+  assert.equal(other.log.skipped, 1);
 });
 
 test('a share is kept on the phone and answered with a clean address', async () => {

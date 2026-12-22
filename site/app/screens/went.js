@@ -12,13 +12,16 @@ let going = false;
 
 /** Says the visit is saved and can wait; Undo takes it back. undo is false when we did not make it. */
 export function reviewLater(ctx, visitId, undo) {
-  const action = undo
+  // Only the visit as it was made: a later edit or a score is not Undo's to take away.
+  const untouched = () => {
+    const visit = ctx.db().visits.find((v) => v.id === visitId);
+    return visit?.rev === 1 && !visit.reviews.a && !visit.reviews.b;
+  };
+  const action = undo && untouched()
     ? {
         label: 'Undo',
-        onClick: () => {
-          const visit = ctx.db().visits.find((v) => v.id === visitId);
-          return tap(ctx, { type: 'removeVisit', id: visitId, rev: visit.rev }, { toast: false });
-        },
+        onClick: () =>
+          untouched() ? tap(ctx, { type: 'removeVisit', id: visitId, rev: 1 }, { toast: false }) : toast('Not undone. The visit has changed.'),
       }
     : undefined;
   toast('Saved. You can review it later', { action });
@@ -36,7 +39,8 @@ export async function wentTo(ctx, { placeId, planId } = {}) {
   // even in the small hours, when "tonight" still means yesterday.
   const started = (p) => p.date <= today || (p.time !== null && Date.parse(`${p.date}T${p.time}:00+07:00`) <= new Date(ctx.now()).getTime());
   const plan = db.plans.find((p) => p.id === planId && started(p));
-  const action = { type: 'saveVisit', id: crypto.randomUUID(), placeId, planId: plan?.id ?? null, date: plan?.date ?? today };
+  // Answering a plan sends no date: the other phone may have corrected the visit's.
+  const action = { type: 'saveVisit', id: crypto.randomUUID(), placeId, planId: plan?.id ?? null, ...(!plan && { date: today }) };
 
   const drawing = finishMark({ id: placeId });
   const problem = h('div', { class: 'stack' });

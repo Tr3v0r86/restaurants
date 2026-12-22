@@ -3,7 +3,7 @@ import { foldName, livePlaces, PENDING_NAME } from '../core.js';
 import { focus, h, mount } from '../dom.js';
 import { openSheet } from '../sheet.js';
 import * as P from '../parts.js';
-import { conflictChoices, otherOf, saveControl } from './form-kit.js';
+import { conflictChoice, otherOf, saveControl } from './form-kit.js';
 import { CUISINES, mergeEdit, OCCASIONS, PRICES } from './wording.js';
 
 const LABELS = {
@@ -157,24 +157,24 @@ export function openPlaceEdit(ctx, args) {
     const theirs = values(current);
     theirs.cuisines = listed(CUISINES, theirs.cuisines);
     theirs.occasions = listed(OCCASIONS, theirs.occasions);
-    const { clashes } = mergeEdit(base, now, theirs);
-    // Fields I left alone take their new value, so saving again does not undo them.
-    for (const key of Object.keys(LABELS)) {
-      if (JSON.stringify(now[key]) !== JSON.stringify(base[key])) continue;
-      if (chips[key]) chips[key].value = theirs[key];
-      else fields[key].value = theirs[key] ?? '';
-    }
     const lookedUp = record.lookup && !current.lookup;
+    // Fields I left alone, or gave up last time, take their new value, so saving again does not undo them.
+    const choice = conflictChoice(lookedUp ? 'Looked up' : ctx.name(otherOf(ctx)), {
+      labels: LABELS,
+      base,
+      mine: now,
+      theirs,
+      kept: clash?.keepTheirs(),
+      say: shown,
+      adopt: (key, value) => {
+        if (chips[key]) chips[key].value = value;
+        else fields[key].value = value ?? '';
+      },
+    });
     record = current;
     base = theirs;
-    if (!clashes.length) {
-      clash = null;
-      return submit(); // they changed other things: nothing to choose
-    }
-    clash = conflictChoices(
-      lookedUp ? 'Looked up' : ctx.name(otherOf(ctx)),
-      clashes.map((key) => ({ key, label: LABELS[key], mine: shown(key, now[key]), theirs: shown(key, theirs[key]) })),
-    );
+    clash = choice;
+    if (!clash) return submit(); // they changed other things: nothing to choose
     mount(top, clash.el);
     save.setLabel('Save this version');
     sheet.scroll.scrollTop = 0;

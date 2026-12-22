@@ -3,6 +3,7 @@ import { h } from '../dom.js';
 import { placeMark } from '../mark.js';
 import { button, field, setWorking } from '../parts.js';
 import { parseLink } from '../store.js';
+import { freeze } from './form-kit.js';
 
 export const WRONG_LINK = 'That link does not open this list. Check that you copied all of it.';
 
@@ -27,12 +28,14 @@ export function createRefused({ open, local }) {
         if (!link) return paste.setError(WRONG_LINK);
         paste.setError('');
         setWorking(primary, true, 'Checking');
+        const thaw = freeze(paste.el, primary); // "Use this phone only" stays in reach
         try {
           await open(link);
         } catch (error) {
           paste.setError(error.code === 'offline' ? 'You are offline, so the link cannot be checked yet.' : error.code === 'busy' ? error.message : WRONG_LINK);
         } finally {
           setWorking(primary, false);
+          thaw();
         }
       },
     },

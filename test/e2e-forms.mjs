@@ -22,10 +22,13 @@ async function start(problems, build, { width = 390, height = 780 } = {}) {
   let db = run(seedDb(LIST), { type: 'setPeople', a: 'Sam', b: 'Alex' }, 'a').db;
   build((action, me = 'a') => (db = run(db, action, me).db), db.places.map((p) => p.id));
   const hub = createFakeGitHub({ content: serialize(db) });
-  const net = { gate: null };
+  const net = { gate: null, refuse: false };
   const through = {
     async handle(request) {
-      if (request.method === 'PUT' && net.gate) await net.gate;
+      if (request.method === 'PUT') {
+        if (net.gate) await net.gate;
+        if (net.refuse) return { status: 403, headers: { 'access-control-allow-origin': '*' }, body: '{}' };
+      }
       return hub.handle(request);
     },
   };
@@ -61,6 +64,32 @@ const keyboard = (page, height) =>
     Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => innerHeight - covered });
     visualViewport.dispatchEvent(new Event('resize'));
   }, height);
+
+/** Presses `save`, tries to type in `box` while it runs, then lets it fail. */
+async function frozen(a, box, save) {
+  let open;
+  a.net.gate = new Promise((done) => (open = done));
+  a.net.refuse = true;
+  a.expected.push(/Failed to load resource/);
+  await box.focus();
+  const before = await box.inputValue();
+  // As Enter would: the focus is still in the box when the save starts.
+  await save.evaluate((node) => node.click());
+  await rest(200);
+  await a.page.keyboard.type('late');
+  assert.equal(await box.inputValue(), before, 'typed into while saving');
+  open();
+  a.net.gate = null;
+  await a.page.getByText('Not saved.').filter({ visible: true }).first().waitFor();
+  assert.equal(await box.inputValue(), before, 'the text is intact');
+  assert.ok(await box.evaluate((node) => node === document.activeElement), 'the focus is kept');
+  await a.page.keyboard.type('!');
+  assert.notEqual(await box.inputValue(), before, 'usable again');
+  a.net.refuse = false;
+}
+
+const PRIVATE = 'https://example.test/restaurants/#repo=owner/data&token=github_pat_SECRET&me=b';
+const drafts = (page) => page.evaluate(() => localStorage.getItem('restaurants:drafts:v2') ?? '');
 
 const visited = (run, ids) => run({ type: 'saveVisit', id: 'v1', placeId: ids[0], date: TODAY });
 
@@ -174,6 +203,91 @@ Object.assign(scenarios, {
     await a.page.locator('.view-plans .row-main', { hasText: a.hub.db.places[0].name }).click();
     await click(top(a.page), 'Remove from the list');
     await top(a.page).getByText('It is still planned for tonight.').waitFor();
+    await a.context.close();
+  },
+});
+
+Object.assign(scenarios, {
+  async 'a private link in Add is named and never kept'(problems) {
+    const a = await start(problems, () => {});
+    await tab(a.page, 'Add');
+    const box = top(a.page).getByLabel('Google Maps links or names, one per line');
+    await box.fill('Somsak');
+    await box.fill(`Somsak\n${PRIVATE}`);
+    await top(a.page).getByText('That is a private link. It was not added.').waitFor();
+    assert.ok(await top(a.page).locator('.sheet-foot .button.primary').isDisabled());
+    assert.ok(!(await drafts(a.page)).includes('SECRET'), 'kept in a draft');
+    await a.context.close();
+  },
+
+  async 'a review is not saved as the other person'(problems) {
+    const a = await start(problems, visited, { width: 1280, height: 800 });
+    await tab(a.page, 'Been');
+    await click(a.page.locator('.view-been'), 'Add yours');
+    await top(a.page).getByRole('radiogroup', { name: 'Rating' }).locator('input[tabindex="0"]').press('4');
+    await a.page.getByRole('button', { name: /^Settings/ }).filter({ visible: true }).first().click();
+    await top(a.page).getByText('Alex', { exact: true }).first().click();
+    await top(a.page).locator('.sheet-close').click();
+    await a.page.waitForFunction(() => document.querySelectorAll('dialog.sheet').length === 1);
+    await click(top(a.page), 'Save review');
+    await top(a.page).getByText('This is Sam’s review.', { exact: false }).waitFor();
+    await rest();
+    assert.deepEqual(a.hub.db.visits[0].reviews, { a: null, b: null });
+    await a.context.close();
+  },
+
+  async 'shortlist ticks do not move to the other person'(problems) {
+    const a = await start(problems, () => {}, { width: 1280, height: 800 });
+    await click(a.page.locator('.view-tonight'), 'Shortlist');
+    const name = a.hub.db.places[0].name;
+    const tick = () => top(a.page).locator('.row-check', { hasText: name }).getByRole('checkbox');
+    await tick().check();
+    await a.page.getByRole('button', { name: /^Settings/ }).filter({ visible: true }).first().click();
+    await top(a.page).getByText('Alex', { exact: true }).first().click();
+    await top(a.page).locator('.sheet-close').click();
+    await a.page.waitForFunction(() => document.querySelectorAll('dialog.sheet').length === 1);
+    assert.equal(await tick().isChecked(), false);
+    await a.context.close();
+  },
+
+  async 'the plan form is frozen while it saves'(problems) {
+    const a = await start(problems, () => {});
+    await a.page.locator('.hub').click();
+    await click(a.page.locator('.winner'), 'Plan it');
+    await frozen(a, top(a.page).getByLabel('Note'), top(a.page).locator('.sheet-foot .button.primary'));
+    await a.context.close();
+  },
+
+  async 'the review form is frozen while it saves'(problems) {
+    const a = await start(problems, visited);
+    await tab(a.page, 'Been');
+    await click(a.page.locator('.view-been'), 'Add yours');
+    await top(a.page).getByRole('radiogroup', { name: 'Rating' }).locator('input[tabindex="0"]').press('4');
+    await frozen(a, top(a.page).getByLabel('Anything to remember?'), top(a.page).locator('.sheet-foot .button.primary'));
+    await a.context.close();
+  },
+
+  async 'Add and Edit place are frozen while they save'(problems) {
+    const a = await start(problems, () => {});
+    await tab(a.page, 'Add');
+    const box = top(a.page).getByLabel('Google Maps links or names, one per line');
+    await box.fill('Somsak Kitchen');
+    await frozen(a, box, top(a.page).locator('.sheet-foot .button.primary'));
+    await top(a.page).locator('.sheet-close').click();
+    await a.page.waitForFunction(() => !document.querySelector('dialog.sheet'));
+    await tab(a.page, 'Places');
+    await a.page.locator('.view-places .row-main', { hasText: a.hub.db.places[0].name }).click();
+    await click(top(a.page), 'Edit place');
+    await top(a.page).getByLabel('Note (optional)').fill('By the window');
+    await frozen(a, top(a.page).getByLabel('Note (optional)'), top(a.page).locator('form .button.primary'));
+    await a.context.close();
+  },
+
+  async 'the names are frozen while they save'(problems) {
+    const a = await start(problems, () => {});
+    await a.page.getByRole('button', { name: /^Settings/ }).filter({ visible: true }).first().click();
+    await top(a.page).getByLabel('Fork').fill('Samuel');
+    await frozen(a, top(a.page).getByLabel('Spoon'), top(a.page).locator('form .button'));
     await a.context.close();
   },
 });

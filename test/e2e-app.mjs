@@ -109,6 +109,61 @@ async function forget(problems) {
   await site.close();
 }
 
+/** With storage blocked nothing marks the phone as forgotten but the page and its history. */
+async function forgetBlocked(problems) {
+  const site = await serve();
+  const hub = fakeHub();
+  hub.write({ ...hub.db, people: { a: 'Sam', b: 'Alex' }, seeded: false });
+  let asked = 0;
+  const counted = { handle: (request) => (asked++, hub.handle(request)) };
+  const a = await phone(browser, site, { name: 'forget blocked', hub: counted, problems });
+  await a.context.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new DOMException('blocked', 'SecurityError'); } });
+  });
+  const A = a.page;
+  const link = `${site.url}#repo=${hub.repo}&token=${hub.token}&me=a`;
+  await A.goto(link);
+  await sees(A.locator('.hub'));
+  // Entries that hold the link: one per tab, and one under Settings.
+  await tab(A, 'Places');
+  await tab(A, 'Plans');
+  await A.getByRole('button', { name: /^Settings/ }).filter({ visible: true }).first().click();
+  await click(top(A), 'Forget this phone');
+  await click(top(A), 'Forget this phone');
+  await noSheets(A);
+  await pause(500);
+  const before = asked;
+  const stays = async (what) => {
+    await sees(A.locator('.tabs button'));
+    await pause(700);
+    assert.equal(asked, before, `${what}: joined again`);
+    assert.ok(!A.url().includes('token='), `${what}: ${A.url()}`);
+  };
+  await A.reload();
+  await stays('reload');
+  for (let i = 0; i < 3 && A.url().startsWith(site.url); i++) {
+    await A.evaluate(() => void setTimeout(() => history.back()));
+    await pause(500);
+    if (!A.url().startsWith(site.url)) break;
+    await stays(`Back ${i + 1}`);
+    await A.reload();
+    await stays(`reload after Back ${i + 1}`);
+  }
+  // A link opened anew does connect, and stays connected over a reload.
+  await A.goto(`${site.url}manifest.webmanifest`);
+  await A.goto(link);
+  await sees(A.locator('.hub'));
+  await pause(500);
+  assert.ok(asked > before, 'a new link connects');
+  const joined = asked;
+  await A.reload();
+  await sees(A.locator('.hub'));
+  await pause(500);
+  assert.ok(asked > joined, 'and connects again on reload');
+  await a.context.close();
+  await site.close();
+}
+
 async function sharing(problems) {
   const site = await host();
   const a = await open(site, { name: 'share', problems, sw: true });
@@ -593,7 +648,7 @@ async function sheets(problems) {
 
 const only = process.argv[2];
 let failed = 0;
-for (const [name, run] of Object.entries({ forget, sharing, update, adding, details, winner, look, joining, sheets })) {
+for (const [name, run] of Object.entries({ forget, forgetBlocked, sharing, update, adding, details, winner, look, joining, sheets })) {
   if (only && name !== only) continue;
   const problems = [];
   try {

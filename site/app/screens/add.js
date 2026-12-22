@@ -5,6 +5,7 @@ import { icon } from '../icons.js';
 import { isShortLink, parseEntries } from '../maps.js';
 import { placeMark } from '../mark.js';
 import { ask, openSheet } from '../sheet.js';
+import { SECRET } from '../store.js';
 import { toast } from '../toast.js';
 import * as P from '../parts.js';
 import { conflictChoice, keyed, live, otherOf, redraw, saveControl, tap } from './form-kit.js';
@@ -91,10 +92,13 @@ export function openAdd(ctx, { text, mode } = {}) {
     function changed() {
       const count = parseEntries(box.value).length;
       const over = !asShared() && count > LIMITS.entries;
-      box.setError(over ? `That is ${count} lines. Add up to ${LIMITS.entries} at a time.` : null);
+      const secret = SECRET.test(box.value);
+      box.setError(
+        secret ? 'That is a private link. It was not added.' : over ? `That is ${count} lines. Add up to ${LIMITS.entries} at a time.` : null,
+      );
       add.clear();
       add.setLabel('Add');
-      add.block(!count || over);
+      add.block(!count || over || secret);
     }
 
     async function submit() {
@@ -102,7 +106,6 @@ export function openAdd(ctx, { text, mode } = {}) {
       const whole = asShared();
       const count = whole ? 1 : parseEntries(textNow).length;
       if (!count) return;
-      box.input.readOnly = true;
       if (paste) paste.hidden = true;
       const timer = setTimeout(() => (slow.hidden = !hasShortLink(textNow)), 4000);
       let result;
@@ -111,7 +114,6 @@ export function openAdd(ctx, { text, mode } = {}) {
       }, `Adding ${places(count)}`);
       clearTimeout(timer);
       slow.hidden = true;
-      box.input.readOnly = false;
       if (paste) paste.hidden = false;
       if (!result) {
         if (whole) ctx.store.setDraft(DRAFT, [draft, textNow].filter(Boolean).join('\n'));

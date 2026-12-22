@@ -3,7 +3,7 @@ import { focus, h, mount, setText } from '../dom.js';
 import { placeColour, ratingInput } from '../mark.js';
 import { openSheet } from '../sheet.js';
 import * as P from '../parts.js';
-import { aboveKeyboard, conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
+import { aboveKeyboard, conflictChoice, freeze, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
 import { visitCard } from './visit-card.js';
 import { reviewLater } from './went.js';
 import { longDate, mergeEdit, parseSpend } from './wording.js';
@@ -78,6 +78,13 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
   const top = h('div', { class: 'edit-conflict' });
   const once = oneAtATime();
 
+  // The form is the person's it was opened for, though the phone may change hands under it.
+  const stillTheirs = () => {
+    if (ctx.me() === me) return;
+    const who = ctx.name(me);
+    throw Object.assign(new Error(`This is ${who}’s review. Set this phone back to ${who} in Settings to save it.`), { code: 'bad_input' });
+  };
+
   const save = saveControl(ctx, { label: 'Save review', onClick: () => submit() });
   const removeProblem = h('div');
   const form = h(
@@ -144,6 +151,7 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
     // The first time round, their score is uncovered here: that says it is saved.
     const reveal = !old && !!find().reviews[otherOf(ctx)];
     const ok = await save.run(async () => {
+      stillTheirs();
       if (Object.keys(changes).length) {
         try {
           record = await ctx.act({ type: 'editVisit', id: visitId, rev: record.rev, changes });
@@ -158,6 +166,7 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
         clash = null;
         top.replaceChildren();
       }
+      stillTheirs();
       await ctx.act(
         { type: 'saveReview', visitId, rating: now.rating, line: now.line, orderAgain: now.orderAgain, goBack: now.goBack },
         reveal ? { toast: false } : undefined,
@@ -211,12 +220,15 @@ export async function openReview(ctx, args, { fromWent = false, fresh = false } 
 
   async function remove() {
     mount(removeProblem);
+    const thaw = freeze(sheet.body, save.el);
     try {
       await ctx.act({ type: 'removeVisit', id: visitId, rev: find().rev });
       removed = true;
       sheet.close();
     } catch (error) {
       mount(removeProblem, P.formError(saveProblem(error)));
+    } finally {
+      thaw();
     }
   }
 

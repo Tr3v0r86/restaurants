@@ -4,7 +4,7 @@ import { tonight } from '../dates.js';
 import { focus, h, mount, setText } from '../dom.js';
 import { openSheet } from '../sheet.js';
 import * as P from '../parts.js';
-import { aboveKeyboard, conflictChoice, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
+import { aboveKeyboard, conflictChoice, freeze, oneAtATime, otherOf, saveControl, saveProblem } from './form-kit.js';
 import { dayChoices, longDate, mergeEdit, TIMES } from './wording.js';
 
 const LABELS = { date: 'Day', time: 'Time', note: 'Note', booked: 'Booked', booker: 'Who is booking' };
@@ -239,6 +239,7 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
   async function removePlan() {
     const current = ctx.db().plans.find((p) => p.id === record.id);
     mount(problem);
+    const thaw = freeze(sheet.body, save.el);
     try {
       await ctx.act({ type: 'editPlan', id: current.id, rev: current.rev, changes: { status: 'cancelled' } });
       done();
@@ -246,6 +247,8 @@ export function openPlan(ctx, { placeId, planId, date } = {}) {
       const saved = ctx.db().plans.find((p) => p.id === record.id);
       if (saved && saved.status !== 'planned') return stop(saved);
       mount(problem, P.formError(saveProblem(error)));
+    } finally {
+      thaw();
     }
   }
 

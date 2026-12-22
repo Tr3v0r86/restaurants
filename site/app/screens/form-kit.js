@@ -19,8 +19,25 @@ export function saveProblem(error) {
 }
 
 /**
+ * Freezes parts of a form while it saves: what is typed then would be dropped when the sheet closes.
+ * Returns a function that thaws them and gives the focus back.
+ */
+export function freeze(...nodes) {
+  const held = document.activeElement;
+  const parts = nodes.filter(Boolean);
+  for (const node of parts) node.inert = true;
+  return () => {
+    for (const node of parts) node.inert = false;
+    // Only a focus the freeze itself dropped: not one that has moved to another sheet.
+    const dropped = [document.body, held?.closest('dialog')].includes(document.activeElement);
+    if (dropped && parts.some((node) => node.contains(held))) focus(held);
+  };
+}
+
+/**
  * A primary button with its error line above and its offline reason below.
- * run(fn) shows "Saving", resolves true when fn succeeded, and otherwise leaves the form as it is.
+ * run(fn) shows "Saving" with the sheet frozen, resolves true when fn succeeded, and otherwise leaves the
+ * form as it is.
  */
 export function saveControl(ctx, { label, onClick, working = 'Saving', kind = 'primary' }) {
   const button = P.button({ label, kind, onClick });
@@ -61,6 +78,8 @@ export function saveControl(ctx, { label, onClick, working = 'Saving', kind = 'p
       mount(problem);
       text.textContent = label;
       P.setWorking(button, true, progress);
+      const sheet = button.closest('dialog');
+      const thaw = freeze(sheet?.querySelector('.sheet-body'), sheet?.querySelector('.sheet-foot'));
       try {
         await fn();
         return true;
@@ -73,6 +92,7 @@ export function saveControl(ctx, { label, onClick, working = 'Saving', kind = 'p
         busy = false;
         P.setWorking(button, false);
         paint();
+        thaw();
       }
     },
   };

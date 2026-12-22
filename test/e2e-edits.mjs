@@ -191,6 +191,60 @@ const scenarios = {
     await a.context.close();
   },
 
+  async 'a choice made in one conflict round holds in the next'(problems) {
+    const { hub, act, ids } = shared();
+    const a = await join(problems, hub, 'a');
+    await tab(a.page, 'Places');
+    await a.page.locator('.view-places .row-main', { hasText: hub.db.places[0].name }).click();
+    await click(top(a.page), 'Edit place');
+    const sheet = top(a.page);
+    await sheet.getByLabel('Phone (optional)').fill('081 000 0000');
+    await sheet.getByRole('button', { name: 'Korean', exact: true }).click();
+    const rev = () => hub.db.places[0].rev;
+    act({ type: 'editPlace', id: ids[0], rev: rev(), changes: { cuisines: ['Italian'] } });
+    await click(sheet, 'Save');
+    await shown(a.page, 'Alex changed this while you were editing.');
+    await sheet.getByText("Alex's: Italian").click();
+    act({ type: 'editPlace', id: ids[0], rev: rev(), changes: { note: 'Ask for the corner' } });
+    await click(sheet, 'Save this version');
+    await until(() => hub.db.places[0].phone, 'my version to be saved');
+    assert.deepEqual(hub.db.places[0].cuisines, ['Italian'], 'the cuisine I gave up came back');
+    assert.equal(hub.db.places[0].phone, '081 000 0000');
+    assert.equal(hub.db.places[0].note, 'Ask for the corner');
+    await a.context.close();
+  },
+
+  async 'answering a plan leaves a corrected date alone'(problems) {
+    const { hub, act, ids } = shared((run, ids) => planDinner(run, ids[0]));
+    const b = await join(problems, hub, 'b');
+    await tab(b.page, 'Plans');
+    await planRow(b.page, hub.db.places[0].name).click();
+    const visit = act({ type: 'saveVisit', id: 'theirs', placeId: ids[0], planId: hub.db.plans[0].id }, 'a');
+    act({ type: 'editVisit', id: visit.id, rev: visit.rev, changes: { date: '2026-12-23' } }, 'a');
+    await click(top(b.page), 'We went');
+    await sees(top(b.page).getByRole('button', { name: 'Later', exact: true }));
+    assert.deepEqual(hub.db.visits.map((v) => v.date), ['2026-12-23']);
+    await b.context.close();
+  },
+
+  async 'no Undo for a visit changed after it landed'(problems) {
+    const { hub, act } = shared((run, ids) => planDinner(run, ids[0]));
+    const a = await join(problems, hub, 'a');
+    await tab(a.page, 'Plans');
+    await planRow(a.page, hub.db.places[0].name).click();
+    a.net.lose = true;
+    await click(top(a.page), 'We went');
+    await shown(a.page, 'Could not confirm it was saved. Check before trying again.');
+    await back(a);
+    act({ type: 'editVisit', id: hub.db.visits[0].id, rev: 1, changes: { spend: 900 } });
+    await click(top(a.page), 'Try again');
+    await sees(top(a.page).getByRole('button', { name: 'Later', exact: true }));
+    await click(top(a.page), 'Later');
+    await shown(a.page, 'Saved. You can review it later');
+    assert.equal(await a.page.locator('.toast-action').count(), 0, 'Undo would remove what Alex added');
+    await a.context.close();
+  },
+
   // Finding 7.
   async 'a cancelled plan is not edited'(problems) {
     const { hub, act } = shared((run, ids) => planDinner(run, ids[0]));

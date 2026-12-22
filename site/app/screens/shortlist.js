@@ -7,7 +7,7 @@ import { toast } from '../toast.js';
 import { button, checkRow, formError, rowList, setWorking, withReason } from '../parts.js';
 import { tonight } from '../dates.js';
 import { hasName, placeMeta, sortPlaces } from '../filters.js';
-import { oneAtATime } from './form-kit.js';
+import { freeze, oneAtATime } from './form-kit.js';
 
 export const PICKS = 3;
 
@@ -39,6 +39,7 @@ export async function openShortlist(ctx) {
   const date = () => tonight(ctx.now());
   const body = h('div', { class: 'stack shortlist' });
   let draft = null; // ids being picked, before Done
+  let drafter = null; // whose they are
   let passing = false; // phone-only: between the first pick and the second
   let drawn = '';
   let played = false;
@@ -56,6 +57,7 @@ export async function openShortlist(ctx) {
 
   async function save(action, control) {
     if (control) setWorking(control, true);
+    const thaw = freeze(sheet.body, sheet.el.querySelector('.sheet-foot'));
     try {
       await ctx.act(action, { toast: false });
       return true;
@@ -64,6 +66,8 @@ export async function openShortlist(ctx) {
       body.querySelector('.form-error')?.remove();
       body.append(formError(`Not saved. ${error.message}`));
       return false;
+    } finally {
+      thaw();
     }
   }
 
@@ -78,6 +82,9 @@ export async function openShortlist(ctx) {
   };
 
   function picking(state) {
+    // Ticks made by one person are not the other's, if the phone changes hands under the sheet.
+    if (drafter !== ctx.me()) draft = null;
+    drafter = ctx.me();
     draft ??= new Set(state.mine.ids);
     const db = ctx.db();
     const offline = ctx.offline();

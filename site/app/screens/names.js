@@ -3,6 +3,7 @@ import { h, mount } from '../dom.js';
 import { icon } from '../icons.js';
 import { openSheet } from '../sheet.js';
 import { button, field, formError, personTile, setWorking } from '../parts.js';
+import { freeze } from './form-kit.js';
 
 /** What is wrong with a pair of names, or ''. */
 export function namesProblem(a, b) {
@@ -75,6 +76,7 @@ export function askNames(ctx) {
             mount(problem, wrong ? formError(wrong) : null);
             if (wrong) return;
             setWorking(save, true);
+            const thaw = freeze(form);
             try {
               await ctx.act({ type: 'setPeople', a: a.part.value.trim(), b: b.part.value.trim() }, { toast: false });
               if (ctx.knowsMe()) finish();
@@ -83,6 +85,8 @@ export function askNames(ctx) {
               setWorking(save, false);
               mount(problem, formError(`Not saved. ${error.message}`));
               save.querySelector('.button-label').textContent = 'Try again';
+            } finally {
+              thaw();
             }
           },
         },

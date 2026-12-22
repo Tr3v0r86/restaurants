@@ -664,14 +664,20 @@ Done: title "Alex can join now", text "Send Alex this private link. Anyone who h
 
 **14.10 A removed place added again.** In the Add result: "You removed these before", each with "Bring back".
 
-**14.11 Shared text is never saved by itself.** What arrives from another app, or in a `?text=` address, fills the Add box and waits for a tap on "Add". Text holding a private link is dropped with the toast "That is a private link. It was not added."
+**14.11 Shared text is never saved by itself.** What arrives from another app, or in a `?text=` address, fills the Add box and waits for a tap on "Add". Text holding a private link is dropped with the toast "That is a private link. It was not added." Pasted or typed into Add, the box says the same, "Add" is off, and it is never written to the draft.
 
-**14.12 Leaving things.** "Done", "Add details" and "Try these again" ask "Leave without saving?" while a name typed in the Add result is unsaved. Quick details asks as in 14.8. After "Forget this phone", Back and reload never reconnect: only a link opened or pasted anew does.
+**14.12 Leaving things.** "Done", "Add details" and "Try these again" ask "Leave without saving?" while a name typed in the Add result is unsaved. Quick details asks as in 14.8. After "Forget this phone", Back and reload never reconnect: only a link opened or pasted anew does. Where storage is blocked this rests on the open tab's history, so an old entry loaded as a new page (picked from the Back list after leaving the site) cannot be told from a link just opened, and joins.
 
 **14.13 Covered things.** On Tonight a toast takes its own strip above the tab bar, so it covers no control. While the winner is up, what it covers cannot be focused; the tab bar still can. A sheet's close button sits below the curved top edge on phones and shows its ring only for the keyboard.
 
-**14.14 A new version.** A new one is kept only when all its files match its fingerprint. An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo), followed by one reload; otherwise at the next launch.
+**14.14 A new version.** A new one is kept only when all its files match its fingerprint. An open page keeps the version it started with. The new one is let in while the page is in the background with nothing open (no sheet, winner, spin, save or Undo) and no other window of the app is open, followed by one reload; otherwise at the next launch.
 
 **14.15 A link that cannot be checked yet.** A phone with no shared list yet shows the reason in place of the list, with "Try again" and "Use this phone only", and tries again by itself (the button reads "Checking" meanwhile; "Use this phone only" drops that check); until then Add and Settings wait. On joining, a phone with places of its own is asked "Use the list on this phone?" or told "This is the shared list now. Your old one is in Settings."
 
 **14.16 A page that does not start.** If the app has not drawn after 4 seconds: "Still loading. If this stays, reload the page." No link, because one would drop a private link from the address.
+
+**14.17 While it saves.** The sheet's fields and buttons, all but Close, are frozen until the save is through. If it fails they are usable again, with the text and the focus where they were.
+
+**14.18 Whose form.** A review is saved only as the person it was opened for. If the phone has changed hands meanwhile it says "This is Sam's review. Set this phone back to Sam in Settings to save it." Shortlist ticks not yet saved are cleared when the phone changes hands.
+
+**14.19 Undo.** It is offered only for the record as this action left it. A save confirmed on a second try, after someone else has changed the record, has none; nor has a visit that has since been edited or scored.

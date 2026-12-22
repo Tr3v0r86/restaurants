@@ -1,5 +1,5 @@
 // Boot, the ctx every screen is given, routing between tabs, and the private link.
-import { createStore, KEYS, parseLink } from './store.js';
+import { createStore, KEYS, parseLink, SECRET } from './store.js';
 import { createPrefs } from './prefs.js';
 import { createAct } from './act.js';
 import { createHistory } from './history.js';
@@ -47,9 +47,16 @@ const stored = (key) => {
 // Read before anything writes history: a new address has no state, one reached by Back or reload has.
 const freshOpen = history.state === null;
 // Set by Forget this phone, until a link is connected again: old history entries must not do that.
+// With storage blocked it is held here and in history.state, which a reload keeps. An old entry loaded
+// as a new page, with neither, cannot be told from a link just opened, and joins.
 const FORGOTTEN = 'restaurants:forgotten:v1';
-// A private link, however it was encoded. sw.js has the same.
-const SECRET = /github_pat_|(#|%23)repo(=|%3D)|(#|&|%23|%26)token(=|%3D)/i;
+let forgotten = !!history.state?.forgotten;
+const wasForgotten = () => forgotten || !!stored(FORGOTTEN);
+// Every entry written from then on says so, whoever writes it.
+for (const write of ['pushState', 'replaceState']) {
+  const plain = history[write].bind(history);
+  history[write] = (state, ...rest) => plain(forgotten || state?.forgotten ? { ...state, forgotten } : state, ...rest);
+}
 const SHARE_CACHE = 'restaurants-share';
 const REFUSED_SHARE = 'That is a private link. It was not added.';
 
@@ -65,8 +72,8 @@ function takeShared() {
 }
 
 let shared = takeShared();
-let joinLink = freshOpen || !stored(FORGOTTEN) ? parseLink(location.hash) : null;
-if (!joinLink && location.hash && stored(FORGOTTEN)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+let joinLink = freshOpen || !wasForgotten() ? parseLink(location.hash) : null;
+if (!joinLink && location.hash && wasForgotten()) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
 // A new phone opening a link shows nothing until the link has answered, not the list it would replace.
 let joining = !!joinLink && !stored(KEYS.link);
 const store = createStore();
@@ -83,10 +90,12 @@ let retryTimer;
 const watchers = new Set();
 
 function rememberForgotten() {
+  forgotten = true;
+  history.replaceState(history.state, '');
   try {
     storage.setItem(FORGOTTEN, '1');
   } catch {
-    // Without storage nothing is remembered to reconnect with either.
+    // Storage is blocked: the history entries carry it.
   }
 }
 
@@ -471,7 +480,8 @@ async function openLink(link) {
 
 store.subscribe(render);
 store.subscribe(({ mode }) => {
-  if (mode !== 'github' || !stored(FORGOTTEN)) return;
+  if (mode !== 'github' || !wasForgotten()) return;
+  forgotten = false;
   try {
     storage.removeItem(FORGOTTEN);
   } catch {
@@ -488,7 +498,7 @@ window.addEventListener('popstate', (event) => {
   typed = event.state === null;
   if (typed) return;
   // An older entry may hold no link, or one this phone has since forgotten or replaced.
-  if (stored(FORGOTTEN)) dropFromAddress();
+  if (wasForgotten()) dropFromAddress();
   else if (store.getState().mode === 'github') keepInAddress();
 });
 window.addEventListener('hashchange', () => {
