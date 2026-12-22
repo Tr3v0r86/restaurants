@@ -6,6 +6,7 @@ const SEED = new URL('../../restaurants.json', import.meta.url);
 
 export function createLocalBackend({ storage, fetch, seedUrl = SEED }) {
   let current = null;
+  let seeding = null; // loads that start together share one fetch of the seed
 
   // undefined: the storage cannot be read. A damaged db throws and is left where it is.
   function stored() {
@@ -37,8 +38,16 @@ export function createLocalBackend({ storage, fetch, seedUrl = SEED }) {
     const found = stored();
     if (found) return (current = found);
     if (current) return current;
-    current = await seed();
-    if (found === null) {
+    seeding ??= seed().finally(() => {
+      seeding = null;
+    });
+    const fresh = await seeding;
+    // Another load, or another tab, may have installed and changed a list while the seed was on its way.
+    const late = stored();
+    if (late) return (current = late);
+    if (current) return current;
+    current = fresh;
+    if (late === null) {
       try {
         storage.setItem(LOCAL_KEY, serialize(current));
       } catch {

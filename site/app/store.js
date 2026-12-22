@@ -5,6 +5,31 @@ import { createLocalBackend, LOCAL_KEY } from './backends/local.js';
 
 export { StoreError };
 
+// The same content gives the same text, whatever order its fields were written in.
+const canonical = (value) => JSON.stringify(value, (_, v) =>
+  v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v);
+
+// The list holding the record an action is about.
+const RECORD = {
+  editPlace: 'places', removePlace: 'places', restorePlace: 'places', setKeen: 'places', savePlan: 'plans', editPlan: 'plans',
+  editVisit: 'visits', removeVisit: 'visits', restoreVisit: 'visits', saveReview: 'visits', removeReview: 'visits',
+};
+function subject(action) {
+  if (RECORD[action.type]) return `${RECORD[action.type]} ${action.id ?? action.visitId}`;
+  if (action.type === 'setPeople') return 'people';
+  return action.type.endsWith('Shortlist') ? `shortlist ${action.date}` : null;
+}
+
+/** The records whose revision a change moved. */
+function touched(before, after) {
+  const out = new Set();
+  for (const list of ['places', 'plans', 'visits']) {
+    const revs = new Map(before[list].map((record) => [record.id, record.rev]));
+    for (const { id, rev } of after[list]) if (revs.get(id) !== rev) out.add(`${list} ${id}`);
+  }
+  return out;
+}
+
 export const KEYS = {
   link: 'restaurants:link:v2', me: 'restaurants:me:v2', drafts: 'restaurants:drafts:v2', db: LOCAL_KEY, cache: CACHE_KEY,
 };
@@ -112,7 +137,7 @@ export function createStore({
   let held = null;
   let firstLoad;
   let attempts = 0; // rises with each connect and forget; an older connect gives up
-  const unsure = new Map(); // input -> the action sent for it, while its save is unconfirmed
+  const unsure = new Map(); // who, where and what -> the action sent, while its save is unconfirmed
   const listeners = new Set();
   const lookupSince = new Map(); // when each pending lookup was first seen
   const lookupKey = (place) => `${place.id} ${place.url}`;
@@ -122,6 +147,7 @@ export function createStore({
   function build() {
     let db = confirmed;
     for (const item of db ? pending : []) {
+      if (item.needs.some((other) => other.failed)) continue;
       try {
         db = apply(db, item.action, item.ctx).db;
       } catch {
@@ -201,7 +227,6 @@ export function createStore({
     generation++;
     pending = [];
     held = null;
-    unsure.clear();
     busyUntil = 0;
     problem = null;
     shown = null;
@@ -235,8 +260,10 @@ export function createStore({
   const commitMessage = (type) => (result) =>
     type === 'addPlaces' ? `Add ${result.added.length} ${result.added.length === 1 ? 'place' : 'places'}` : COMMIT_MESSAGES[type] ?? 'Update the list';
 
-  // Ids are fixed before the first attempt, so a retried action cannot add twice.
-  function complete(action) {
+  // Ids, and the op its receipt is kept under, are fixed before the first attempt: a retry changes nothing twice.
+  const complete = (action) => ({ ...fill(action), op: action.op ?? uuid() });
+
+  function fill(action) {
     if (action.type === 'addPlaces') return { ...action, ids: action.ids ?? Array.from({ length: 20 }, () => uuid()) };
     if (action.type === 'savePlan' || action.type === 'saveVisit') return { ...action, id: action.id ?? uuid() };
     if (action.type === 'importLocal') {
@@ -253,33 +280,48 @@ export function createStore({
     if (gen !== generation) throw new StoreError('failed', 'The connection changed. Try again.');
     if (!confirmed) throw new StoreError(problem?.code ?? 'failed', problem?.message ?? 'The list has not loaded yet.');
     // The same thing submitted again after an unconfirmed save goes with the same ids.
-    const key = JSON.stringify(input);
+    const key = canonical([me, backend.repo ?? null, input]);
     const action = structuredClone(unsure.get(key) ?? complete(input));
     const ctx = { me, now: new Date(clock()).toISOString(), newId: uuid };
     // Refuse bad input at once, before anything is shown or sent.
-    apply(snapshot.db ?? confirmed, action, ctx);
-    const item = { action, ctx };
-    pending.push(item);
-    emit();
+    const base = snapshot.db ?? confirmed;
+    const item = { action, ctx, touched: touched(base, apply(base, action, ctx).db), needs: [], failed: false };
+    // An edit made on top of a change still being saved stands or falls with it.
+    if (action.rev !== undefined) item.needs = pending.filter((other) => other.touched.has(subject(action)));
 
+    // Its place in the queue is taken before subscribers hear of it: they may dispatch too.
     const run = queue.then(async () => {
       if (gen !== generation) throw new StoreError('failed', 'The connection changed. Nothing was saved.');
       try {
+        if (item.needs.some((other) => other.failed)) {
+          const current = confirmed[RECORD[action.type]]?.find((record) => record.id === action.id);
+          const error = new StoreError('conflict', 'The change before this one was not saved, so this one was not either.',
+            structuredClone(current));
+          error.dependent = true;
+          throw error;
+        }
         const { db, result } = await backend.commit((base) => apply(base, action, ctx), commitMessage(action.type));
         if (gen === generation) {
           epoch++;
           succeeded(db);
           unsure.delete(key);
+          // After a later change to the same record, sending the older one again would be a new intention.
+          const about = subject(action);
+          for (const [other, sent] of about ? unsure : []) {
+            if (subject(sent) === about || sent.ids?.includes(action.id)) unsure.delete(other);
+          }
         }
         return result;
       } catch (error) {
-        if (gen === generation) {
+        item.failed = true;
+        if (error.unconfirmed) {
+          unsure.set(key, action);
+          error.action = structuredClone(action);
+        }
+        // Nothing was sent for a dependent edit, so it says nothing about the connection.
+        if (gen === generation && !error.dependent) {
           epoch++;
           confirmed = backend.current() ?? confirmed;
-          if (error.unconfirmed) {
-            unsure.set(key, action);
-            error.action = structuredClone(action);
-          }
           if (STATUS_CODES.includes(error.code)) troubled(error);
           // A rule said no after a good read, so the connection works (and the discarded refresh is not missed).
           else if (error instanceof StoreError && backend.current()) succeeded(backend.current());
@@ -294,6 +336,8 @@ export function createStore({
       }
     });
     queue = run.catch(() => {});
+    pending.push(item);
+    emit();
     return run;
   }
 

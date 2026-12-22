@@ -7,7 +7,7 @@ import {
 
 export const LIMITS = {
   name: 120, address: 300, area: 60, url: 2000, note: 1000, line: 280, orderAgain: 200, phone: 40, people: 30,
-  tag: 30, tags: 6, places: 500, entries: 20, spend: 1_000_000, shortlist: 3, shortlistDays: 7,
+  tag: 30, tags: 6, places: 500, entries: 20, spend: 1_000_000, shortlist: 3, shortlistDays: 7, receipts: 60,
 };
 export const PENDING_NAME = 'Looking up the name';
 
@@ -187,7 +187,8 @@ const ACTIONS = {
     return db.people;
   },
 
-  addPlaces(db, action, ctx) {
+  // `made[i]` is the id entry i added. `receipt` is that list from the first time: then nothing is added.
+  addPlaces(db, action, ctx, made = [], receipt = null) {
     actor(ctx);
     if (typeof action.text !== 'string') throw bad('Nothing to add.');
     let entries = parseEntries(action.text);
@@ -206,9 +207,11 @@ const ACTIONS = {
       const input = entry.type === 'link' ? entry.url : entry.name;
       const fail = (code, message) => result.failed.push({ input, code, message });
       if (i >= LIMITS.entries) return fail('too_many', `Only ${LIMITS.entries} at a time.`);
-      const id = action.ids?.[i];
+      const id = receipt ? receipt[i] : action.ids?.[i];
       const replayed = id && db.places.find((p) => p.id === id);
-      if (replayed) return result.added.push(replayed);
+      made[i] = replayed ? replayed.id : null;
+      // Two entries can have been merged into one place.
+      if (replayed) return result.added.includes(replayed) || result.added.push(replayed);
 
       const fields = readEntry(entry, suggested);
       if (fields.code) return fail(fields.code, fields.message);
@@ -216,9 +219,10 @@ const ACTIONS = {
         googlePlaceId: fields.googlePlaceId, url: fields.url, name: fields.typed ? fields.name : null,
       });
       if (match) return (match.removedAt ? result.restorable : result.duplicates).push({ input, place: match });
-      if (livePlaces(db).length >= LIMITS.places) return fail('limit', `The list holds ${LIMITS.places} places.`);
+      if (receipt || livePlaces(db).length >= LIMITS.places) return fail('limit', `The list holds ${LIMITS.places} places.`);
       const place = newPlace({ ...fields, id: actionId(id, ctx) }, ctx);
       db.places.push(place);
+      made[i] = place.id;
       result.added.push(place);
     });
     return result;
@@ -386,17 +390,22 @@ const ACTIONS = {
     const place = find(db.places, action.placeId, 'place');
     let plan = action.planId ? find(db.plans, action.planId, 'plan') : null;
     if (plan && plan.placeId !== place.id) throw bad('That plan is for another place.');
-    const day = date(action.date ?? plan?.date);
+    const liveOn = (on) => db.visits.find((v) => v.placeId === place.id && v.date === on && !v.removedAt);
+    const mine = plan ? db.visits.filter((v) => v.planId === plan.id) : [];
+    // Left out, the date is that of the visit being saved again; the plan's date only for a new one.
+    const day = date(action.date ?? mine.find((v) => !v.removedAt)?.date ??
+      (plan && liveOn(plan.date) ? plan.date : mine[0]?.date ?? plan?.date));
     const spend = whole(action.spend, 0, LIMITS.spend, 'Spend');
     plan ??= db.plans.find((p) => p.placeId === place.id && p.date === day && p.status === 'planned') ?? null;
 
     // A live visit (the plan's, else that day's) comes before reviving a removed one.
     const own = plan ? db.visits.filter((v) => v.planId === plan.id) : [];
-    let visit =
-      own.find((v) => !v.removedAt) ??
-      db.visits.find((v) => v.placeId === place.id && v.date === day && !v.removedAt) ??
-      own[0];
+    let visit = own.find((v) => !v.removedAt) ?? liveOn(day) ?? own[0];
     if (visit) {
+      const twin = liveOn(day);
+      if (visit.date !== day && twin && twin !== visit) {
+        throw new StoreError('duplicate', 'That dinner is already recorded.', structuredClone(twin));
+      }
       const next = { ...visit, removedAt: null, planId: visit.planId ?? plan?.id ?? null, date: day, spend: spend ?? visit.spend };
       if (differs(next, visit)) Object.assign(visit, next, { rev: visit.rev + 1 });
     } else {
@@ -406,6 +415,7 @@ const ACTIONS = {
       };
       db.visits.push(visit);
     }
+    if (plan && visit.planId === plan.id) detach(db, visit);
     if (plan) {
       // A second plan for a dinner that already has its visit is a duplicate, not another dinner.
       const status = visit.planId === plan.id ? 'went' : 'cancelled';
@@ -458,7 +468,8 @@ const ACTIONS = {
     visit.removedAt = null;
     visit.rev++;
     const plan = db.plans.find((p) => p.id === visit.planId);
-    if (plan?.status === 'cancelled') {
+    const taken = db.visits.some((v) => v !== visit && !v.removedAt && v.planId === visit.planId);
+    if (plan?.status === 'cancelled' || (plan && taken)) {
       visit.planId = null;
     } else if (plan && plan.status !== 'went') {
       plan.status = 'went';
@@ -542,9 +553,10 @@ const ACTIONS = {
   },
 
   importDb(db, action) {
-    const incoming = structuredClone(validate(action.db));
+    const { ops, ...incoming } = structuredClone(validate(action.db));
     const people = { a: incoming.people.a ?? db.people.a, b: incoming.people.b ?? db.people.b };
-    const next = { ...incoming, seeded: false, people };
+    // The shared list keeps its own receipts; the phone's mean nothing to it.
+    const next = { ...incoming, seeded: false, people, ...(db.ops && { ops: db.ops }) };
     if (!db.seeded && differs(canonical(next), canonical(db))) {
       throw new StoreError('conflict', 'The shared list has already been changed, so nothing was brought in.');
     }
@@ -566,6 +578,7 @@ function merge(db, first, second) {
   for (const record of [...db.plans, ...db.visits]) {
     if (record.placeId === drop.id) Object.assign(record, { placeId: keep.id, rev: record.rev + 1 });
   }
+  repoint(db, drop.id, keep.id);
   mergeVisits(db, keep.id);
   for (const day of Object.values(db.shortlists)) {
     for (const list of [day.a, day.b]) {
@@ -574,6 +587,19 @@ function merge(db, first, second) {
   }
   db.places = db.places.filter((p) => p !== drop);
   return keep;
+}
+
+// Receipts follow a record that was merged into another.
+function repoint(db, from, to) {
+  const swap = (id) => (id === from ? to : id);
+  for (const receipt of db.ops ?? []) receipt.id = Array.isArray(receipt.id) ? receipt.id.map(swap) : swap(receipt.id);
+}
+
+// A plan has one live visit: any other that points at it, removed ones too, lets go.
+function detach(db, visit) {
+  for (const other of db.visits) {
+    if (other !== visit && other.planId === visit.planId) Object.assign(other, { planId: null, rev: other.rev + 1 });
+  }
 }
 
 // One live visit per day. The older (saved first) takes what it lacks from the newer. Where one person
@@ -593,9 +619,20 @@ function mergeVisits(db, placeId) {
     older.planId ??= visit.planId;
     older.rev++;
     db.visits = db.visits.filter((v) => v !== visit);
+    repoint(db, visit.id, older.id);
     const spare = db.plans.find((p) => p.id === visit.planId && p.id !== older.planId);
     if (spare?.status === 'went') Object.assign(spare, { status: 'cancelled', rev: spare.rev + 1 });
   }
+}
+
+// What an action whose receipt is already there answers: the record as it is now.
+function answer(db, action, ctx, id) {
+  const { type } = action;
+  if (type === 'addPlaces') return ACTIONS.addPlaces(structuredClone(db), action, ctx, [], id ?? []);
+  if (type === 'setPeople') return db.people;
+  if (type === 'saveShortlist') return db.shortlists[action.date]?.[ctx.me] ?? null;
+  if (type === 'importDb') return { places: livePlaces(db).length };
+  return [...db.places, ...db.plans, ...db.visits].find((record) => record.id === id) ?? null;
 }
 
 /**
@@ -605,9 +642,17 @@ function mergeVisits(db, placeId) {
 export function apply(db, action, ctx) {
   const handler = Object.hasOwn(ACTIONS, action?.type) ? ACTIONS[action.type] : null;
   if (!handler) throw bad('Unknown action.');
+  const { op } = action;
+  const done = op && db.ops?.find((receipt) => receipt.op === op);
+  if (done) return { db, result: structuredClone(answer(db, action, ctx, done.id)) };
   const next = structuredClone(db);
-  const result = handler(next, action, ctx);
+  const made = [];
+  const result = handler(next, action, ctx, made);
   if (!differs(next, db)) return { db, result: structuredClone(result) };
+  if (op) {
+    const id = action.type === 'addPlaces' ? made : result?.id ?? null;
+    next.ops = [...(next.ops ?? []), { op, id }].slice(-LIMITS.receipts);
+  }
   if (action.type !== 'resolvePlace') next.seeded = false;
   // The last gate: nothing that would fail to load again may reach storage or GitHub.
   try {
@@ -657,6 +702,7 @@ const VISIT = {
   reviews: shape({ a: nullable(shape(REVIEW)), b: nullable(shape(REVIEW)) }),
 };
 const SHORTLIST = shape({ placeIds: isList(LIMITS.shortlist, isId), done: isBool });
+const RECEIPT = shape({ op: isId, id: (v) => nullable(isId)(v) || isList(LIMITS.entries, nullable(isId))(v) });
 
 /** Returns db if the whole file is sound, else throws. Messages name the field, never its value. */
 export function validate(db) {
@@ -680,6 +726,9 @@ export function validate(db) {
       if (key === 'visits' && record.planId !== null && !ids.plans.has(record.planId)) fail(`${key}[${i}].planId`);
     });
   }
+  const planned = db.visits.filter((v) => !v.removedAt && v.planId !== null).map((v) => v.planId);
+  if (new Set(planned).size !== planned.length) fail('visits.planId');
+  if (db.ops !== undefined && !isList(LIMITS.receipts, RECEIPT)(db.ops)) fail('ops');
   if (livePlaces(db).length > LIMITS.places) fail('places');
   if (!isObject(db.shortlists)) fail('shortlists');
   for (const [day, entry] of Object.entries(db.shortlists)) {
@@ -708,8 +757,9 @@ function canonical(db) {
       shortlists: Object.fromEntries(
         Object.keys(db.shortlists).sort().map((day) => [day, { a: list(db.shortlists[day].a), b: list(db.shortlists[day].b) }]),
       ),
+      ...(db.ops && { ops: db.ops.map((r) => ordered(r, { op: 0, id: 0 })) }),
     },
-    { version: 0, seeded: 0, people: 0, places: 0, plans: 0, visits: 0, shortlists: 0 },
+    { version: 0, seeded: 0, people: 0, places: 0, plans: 0, visits: 0, shortlists: 0, ops: 0 },
   );
 }
 

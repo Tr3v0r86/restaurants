@@ -39,14 +39,20 @@ jobs:
         run: |
           git config user.name "lookup"
           git config user.email "lookup@invalid"
-          # If a phone saved in the meantime the push is rejected: take the new file and apply again.
-          for attempt in 1 2 3 4 5; do
+          # One batch of links a turn, pushed at once. If a phone saved in the meantime the push is
+          # rejected: take the new file and apply again, five times at most.
+          rejected=0
+          while [ "$rejected" -lt 5 ]; do
             git fetch --quiet origin "$GITHUB_REF_NAME"
             git reset --quiet --hard FETCH_HEAD
-            node ../code/tools/resolve.mjs db.json
+            out=$(node ../code/tools/resolve.mjs db.json)
+            echo "$out"
             if git diff --quiet -- db.json; then exit 0; fi
             git commit --quiet -m "Look up place names" -- db.json
-            if git push --quiet origin "HEAD:$GITHUB_REF_NAME"; then exit 0; fi
-            sleep $((attempt * 2))
+            if git push --quiet origin "HEAD:$GITHUB_REF_NAME"; then
+              case "$out" in *left) continue ;; *) exit 0 ;; esac
+            fi
+            rejected=$((rejected + 1))
+            sleep $((rejected * 2))
           done
           exit 1

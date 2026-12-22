@@ -24,6 +24,8 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
   const url = `${API}/repos/${repo}`;
   let state = readCache(); // {db, sha, etag, at}
   let writes = 0;
+  let reads = 0;
+  let kept = 0; // the newest read whose answer has been taken
   let closed = false;
   let trial = false; // during check(): nothing goes to storage until the store takes this backend
 
@@ -95,10 +97,13 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
   // Resolves to the state object, so a caller holds a db together with the sha it came with.
   async function fetchState() {
     const before = writes;
+    const seq = ++reads;
     const base = state;
+    // A save that finished, or a later read that answered, while we waited makes this answer old.
+    const newest = () => writes === before && seq > kept && Boolean((kept = seq));
     const res = await call('/contents/db.json', { headers: base?.etag ? { 'if-none-match': base.etag } : {} });
     if (res.status === 304 && base) {
-      if (writes === before) keep(base.db, base.sha, base.etag);
+      if (newest()) keep(base.db, base.sha, base.etag);
       return state;
     }
     if (res.status !== 200) throw new StoreError('failed', 'GitHub gave an unexpected answer.');
@@ -111,8 +116,7 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
     } catch {
       throw new StoreError('failed', 'The shared list is damaged. It has been left as it is.');
     }
-    // A save finished while we were reading: this answer may be older than it.
-    if (writes === before) keep(db, file.sha, res.headers.get('etag'));
+    if (newest()) keep(db, file.sha, res.headers.get('etag'));
     return state;
   }
 

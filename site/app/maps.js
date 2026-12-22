@@ -98,6 +98,16 @@ function splitPlace(text, joinable) {
   return { name: cleanName(name), address: address || null };
 }
 
+// The id from the data part of the path only: a name can hold look-alike text. Two different ids: neither.
+function placeIdFrom(url) {
+  const rest = url.pathname.replace(/^.*?\/maps\/(?:place|search)\/[^/]*/, '');
+  const data = rest.split('/').filter((segment) => segment.startsWith('data='));
+  const tokens = data.flatMap((segment) => segment.slice(5).split('!')).filter((t) => t.startsWith('1s'));
+  const found = [...tokens.map((t) => t.slice(2)), ...url.searchParams.getAll('ftid')].map(featureId);
+  const ids = new Set(found.filter(Boolean));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
 /** @returns {{kind: 'place', name, address, placeId} | {kind: 'pin' | 'list' | 'none'}} */
 export function parseMapsUrl(input) {
   const url = new URL(input);
@@ -106,8 +116,7 @@ export function parseMapsUrl(input) {
   const path = url.pathname;
   if (path.includes('/placelists/') || /!4m\d+!11m\d+!2s/.test(path)) return { kind: 'list' };
 
-  const ftid = url.searchParams.get('ftid');
-  const placeId = featureId(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i.exec(path)?.[1] ?? ftid);
+  const placeId = placeIdFrom(url);
 
   const place = /\/maps\/place\/([^/]+)/.exec(path);
   let text = place ? decode(place[1]) : null;

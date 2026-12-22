@@ -8,11 +8,15 @@ import { isAllowed, parseMapsUrl } from '../site/app/maps.js';
 
 const MAX_HOPS = 5;
 const TIMEOUT_MS = 8000;
+const BATCH = 10; // links looked up in one run, all at once
+const DEADLINE_MS = 60_000; // for the whole batch, well inside the workflow's limit
 
-async function request(url, fetch) {
+async function request(url, fetch, deadline) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const res = await fetch(url.href, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const limit = AbortSignal.timeout(TIMEOUT_MS);
+      const signal = deadline ? AbortSignal.any([limit, deadline]) : limit;
+      const res = await fetch(url.href, { redirect: 'manual', signal });
       await res.body?.cancel();
       if (res.status < 500) return res;
       if (attempt) throw new Error(`server error ${res.status}`);
@@ -24,7 +28,7 @@ async function request(url, fetch) {
 
 const NO_NAME = 'no name in this link; type the restaurant name on its own line instead';
 
-export async function resolveLink(input, { fetch = globalThis.fetch } = {}) {
+export async function resolveLink(input, { fetch = globalThis.fetch, signal } = {}) {
   let url;
   try {
     url = new URL(input);
@@ -38,7 +42,7 @@ export async function resolveLink(input, { fetch = globalThis.fetch } = {}) {
     if (parsed.kind === 'list') throw new Error('this is a whole shared list; add the places one by one');
     if (parsed.kind === 'pin') throw new Error(NO_NAME);
 
-    const res = await request(url, fetch);
+    const res = await request(url, fetch, signal);
     if (![301, 302, 303, 307, 308].includes(res.status)) {
       throw new Error(res.status === 200 ? NO_NAME : `link returned status ${res.status}`);
     }
@@ -56,19 +60,24 @@ function sentence(message) {
   return 'The link could not be read. Type the name instead.';
 }
 
-/** Looks up every pending link in a db object. Returns the new db and counts. */
-export async function resolveDb(db, { fetch, now = new Date(), rules = apply } = {}) {
+/**
+ * Looks up the first pending links in a db object. Every one tried ends as found or failed, so those
+ * still pending (`left`) have not been tried. Returns the new db and counts.
+ */
+export async function resolveDb(db, { fetch, now = new Date(), rules = apply, deadline = DEADLINE_MS } = {}) {
   let next = validate(db);
   const counts = { found: 0, failed: 0 };
-  const pending = next.places.filter((p) => p.lookup === 'pending');
-  for (const { id, url } of pending) {
-    let outcome;
+  const waiting = () => next.places.filter((p) => p.lookup === 'pending');
+  const signal = AbortSignal.timeout(deadline);
+  const tried = await Promise.all(waiting().slice(0, BATCH).map(async ({ id, url }) => {
     try {
-      const { name, address, placeId } = await resolveLink(url, { fetch });
-      outcome = { ok: true, name, address, placeId };
+      const { name, address, placeId } = await resolveLink(url, { fetch, signal });
+      return { id, url, outcome: { ok: true, name, address, placeId } };
     } catch (error) {
-      outcome = { ok: false, error: sentence(error.message) };
+      return { id, url, outcome: { ok: false, error: sentence(error.message) } };
     }
+  }));
+  for (let { id, url, outcome } of tried) {
     const settle = (result) => rules(next, { type: 'resolvePlace', id, url, outcome: result }, { me: null, now }).db;
     try {
       next = settle(outcome);
@@ -79,7 +88,7 @@ export async function resolveDb(db, { fetch, now = new Date(), rules = apply } =
     }
     counts[outcome.ok ? 'found' : 'failed']++;
   }
-  return { db: validate(next), ...counts };
+  return { db: validate(next), ...counts, left: waiting().length };
 }
 
 export async function resolveFile(file, options) {
@@ -98,7 +107,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exitCode = 1;
   } else {
     resolveFile(resolve(process.argv[2])).then(
-      ({ found, failed }) => console.log(`Looked up ${found}, ${failed} failed`),
+      // The workflow runs again while the line ends in "left".
+      ({ found, failed, left }) => console.log(`Looked up ${found}, ${failed} failed${left ? `, ${left} left` : ''}`),
       () => {
         console.error('db.json could not be read or is not valid; it was left untouched');
         process.exitCode = 1;
