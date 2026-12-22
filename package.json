@@ -1,0 +1,13 @@
+{
+  "name": "restaurant-wheel",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "add": "node tools/add.mjs",
+    "preview": "node tools/serve.mjs"
+  }
+}

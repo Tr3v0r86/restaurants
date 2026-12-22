@@ -1,0 +1,210 @@
+:root {
+  --page: #F1F4F3;
+  --text: #17201D;
+  --muted: #53605B;
+  --border: #74827C;
+  --accent: #A62B1F;
+  --on-accent: #FFFFFF;
+  --s0: #1F4A3D; --t0: #FFFFFF;
+  --s1: #FFFFFF; --t1: #17201D;
+  --s2: #C9D6D0; --t2: #17201D;
+  --display: "Avenir Next Condensed", "Roboto Condensed", sans-serif-condensed, "Arial Narrow", "Noto Sans Thai", Thonburi, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #121816;
+    --text: #EAF0ED;
+    --muted: #A2B0A9;
+    --border: #73837B;
+    --accent: #F08A78;
+    --on-accent: #121816;
+    --s0: #2C5F50; --t0: #EAF0ED;
+    --s1: #26312D; --t1: #EAF0ED;
+    --s2: #B9C9C1; --t2: #121816;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 system-ui, "Noto Sans Thai", Thonburi, sans-serif;
+}
+
+main {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 8px 16px 32px;
+}
+
+h1, .winner-name, .passing, svg text {
+  font-family: var(--display);
+  font-weight: 600;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+}
+
+p { margin: 0; }
+
+#wheel {
+  display: block;
+  width: min(100vw - 32px, 340px, 48svh);
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+
+.ring { fill: none; stroke: var(--text); stroke-width: 2; }
+.hub { fill: var(--page); stroke: var(--text); stroke-width: 2; }
+.pointer { fill: var(--accent); stroke: var(--page); stroke-width: 2; stroke-linejoin: round; }
+.vacant { fill: none; stroke: var(--border); stroke-width: 1.5; }
+.tick { stroke: var(--text); stroke-width: 1.5; }
+.slice path, .slice circle { stroke: var(--page); stroke-width: 1.5; }
+.slice text { text-anchor: end; dominant-baseline: central; }
+.c0 { fill: var(--s0); } .c0 text { fill: var(--t0); }
+.c1 { fill: var(--s1); } .c1 text { fill: var(--t1); }
+.c2 { fill: var(--s2); } .c2 text { fill: var(--t2); }
+.slice.winner { fill: var(--accent); }
+.slice.winner text { fill: var(--on-accent); }
+
+.slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-height: 96px;
+  margin: 8px 0;
+  text-align: center;
+}
+
+.winner-name, .slot .address {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.winner-name {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  font-size: 28px;
+  line-height: 1.35;
+}
+
+.slot .address { -webkit-line-clamp: 2; line-clamp: 2; }
+.slot .button { margin-top: 4px; min-height: 48px; }
+.message { overflow-wrap: anywhere; }
+
+.passing {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 20px;
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 2px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 20px/1.2 var(--display);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button.outlined {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.button:disabled {
+  background: transparent;
+  color: var(--muted);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.button[aria-disabled="true"] { cursor: default; }
+
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+#list-pane { margin-top: 16px; }
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li { border-top: 1px solid var(--border); }
+li:last-child { border-bottom: 1px solid var(--border); }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.row > span { min-width: 0; overflow-wrap: anywhere; }
+
+.row input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+li .name, li .address { display: block; }
+.address, .count { color: var(--muted); font-size: 13px; }
+.count { margin-left: auto; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (min-width: 800px) {
+  main { max-width: 880px; }
+
+  #app {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+  }
+
+  #wheel { width: min(340px, 56svh); }
+  #list-pane { margin-top: 0; }
+}
+
+/* Sticky only when the whole stage fits, or a sideways phone cannot reach Spin. */
+@media (min-width: 800px) and (min-height: 660px) {
+  .stage { position: sticky; top: 16px; }
+}
