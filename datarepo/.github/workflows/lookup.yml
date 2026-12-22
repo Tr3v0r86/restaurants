@@ -19,6 +19,8 @@ env:
 
 jobs:
   lookup:
+    # Only saves that can bring in a short link; the app writes these messages (store.js).
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Add ') || startsWith(github.event.head_commit.message, 'Edit a place') || startsWith(github.event.head_commit.message, 'Use this phone')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
