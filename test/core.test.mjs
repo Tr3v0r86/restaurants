@@ -296,6 +296,9 @@ test('shortlists: three picks, live places, own entry, seven days', () => {
   b.run({ type: 'clearShortlist', date: '2026-12-24' }, 'b');
   assert.equal(b.db.shortlists['2026-12-24'], undefined);
   assert.equal(b.run({ type: 'clearShortlist', date: '2026-12-01' }), null);
+  save('2026-12-25', [x], 'b');
+  b.run({ type: 'clearShortlist', date: '2026-12-25', both: true }, 'a');
+  assert.equal(b.db.shortlists['2026-12-25'], undefined);
 });
 
 test('resolvePlace fills a pending place and leaves a settled or changed one alone', () => {

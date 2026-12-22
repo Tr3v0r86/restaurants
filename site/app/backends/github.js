@@ -78,10 +78,10 @@ export function createGitHubBackend({ repo, token, fetch, storage, clock, sleep,
       error.until = until;
       throw error;
     }
-    if (res.status === 401 || res.status === 404) throw new StoreError('denied', 'This link no longer works.');
-    if (res.status === 403) {
-      throw new StoreError('denied', method === 'GET' ? 'This link no longer works.' : 'This link can read but not save.');
-    }
+    // The status lets Connect say whether it was the token or the repo.
+    const denied = (message) => Object.assign(new StoreError('denied', message), { status: res.status });
+    if (res.status === 401 || res.status === 404) throw denied('This link no longer works.');
+    if (res.status === 403) throw denied(method === 'GET' ? 'This link no longer works.' : 'This link can read but not save.');
     if (res.status >= 500) throw new StoreError('failed', 'GitHub had a problem. Try again.');
     return res;
   }

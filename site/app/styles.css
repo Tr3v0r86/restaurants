@@ -589,8 +589,8 @@ dialog .toast { position: absolute; left: 16px; right: 16px; bottom: calc(16px +
 /* ---- been ---- */
 .stats { padding: 0 16px; }
 .stats > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 2.75rem; padding: 4px 0; border-bottom: 1px solid var(--line); }
-.stats dt { flex: 1 1 auto; }
-.stats dd { flex: 0 1 auto; min-width: 0; text-align: right; font-family: var(--display); font-weight: 750; font-stretch: 80%; font-size: 1.625rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.stats dt { flex: 0 1 45%; }
+.stats dd { flex: 1 1 0; min-width: 0; text-align: right; font-family: var(--display); font-weight: 750; font-stretch: 80%; font-size: 1.625rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .stat-link { min-height: 2.75rem; padding: 0; border: 0; background: transparent; font: inherit; font-stretch: 80%; text-align: right; }
 .visit { display: flex; flex-direction: column; gap: 12px; padding: 16px 12px; border-bottom: 1px solid var(--line); }
 .section .visit { padding-inline: 0; }
@@ -608,7 +608,7 @@ dialog .toast { position: absolute; left: 16px; right: 16px; bottom: calc(16px +
 /* ---- shortlist, first run, locked, connect, conflict ---- */
 .picks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pick { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; text-align: center; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.locked { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; min-height: 100dvh; padding: 25dvh 24px 32px; }
+.locked { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: 30rem; min-height: 100dvh; margin: 0 auto; padding: 25dvh 24px 32px; }
 .locked > .field, .locked > .button, .locked > .stack { align-self: stretch; }
 .first-run { display: flex; flex-direction: column; gap: 20px; max-width: 30rem; margin: 0 auto; padding: 15dvh 16px 32px; }
 .names { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 12px; }

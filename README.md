@@ -23,9 +23,14 @@ Open http://127.0.0.1:4321/restaurants/
 
 ```
 npm test
+npm run test:e2e
 ```
 
-Runs offline.
+`npm test` runs offline. `npm run test:e2e` drives two phones in a real browser against a local copy of GitHub, and checks every screen at 320, 390 and 1280 wide in light and dark. It adds no dependency: it uses a Playwright and Chromium already on the machine (or `PLAYWRIGHT_CORE`, the folder of a `playwright-core` package) and says it is skipping if there is none. Set `E2E_SHOTS` to a folder outside the repository to keep screenshots. One scenario alone: `node test/e2e.mjs tour`.
+
+A change to any file the app shell holds needs a new `VERSION` in `site/sw.js`; `npm test` prints it.
+
+What is left out, and why: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Deploy
 

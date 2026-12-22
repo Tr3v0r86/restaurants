@@ -216,16 +216,7 @@ export async function openShortlist(ctx) {
         onClick: async () => {
           draft = null;
           played = false;
-          const day = date();
-          if (!(await save({ type: 'clearShortlist', date: day }))) return;
-          // On one phone the other person's picks are cleared too.
-          if (local() && ctx.db().shortlists[day]) {
-            const first = ctx.me();
-            await ctx.store.connect({ me: ctx.other() });
-            await save({ type: 'clearShortlist', date: day });
-            await ctx.store.connect({ me: first });
-            ctx.refresh();
-          }
+          await save({ type: 'clearShortlist', date: date(), both: true });
         },
       }),
     );

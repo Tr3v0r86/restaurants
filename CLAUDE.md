@@ -1,6 +1,6 @@
 # Restaurant Wheel
 
-A public static page (`site/`) for two people to save, choose, plan and remember restaurants. Contract: `docs/DATA.md` (binding). Design: `docs/PLAN-v2.md`, link rules in `docs/PLAN.md`. Usage: `README.md`.
+A public static page (`site/`) for two people to save, choose, plan and remember restaurants. Contract: `docs/DATA.md` (binding). Looks and words: `docs/DESIGN.md` (binding; section 14 wins). Plan: `docs/PLAN-v2.md`, link rules in `docs/PLAN.md`. Left out: `docs/ROADMAP.md`. Usage: `README.md`.
 
 ## Rules
 
@@ -8,7 +8,7 @@ A public static page (`site/`) for two people to save, choose, plan and remember
 - This repo is public: no personal names, private paths or email addresses in any file.
 - No dependencies and no build step. All page URLs are relative (it is served under `/restaurants/`).
 - LF line endings, UTF-8.
-- Test with `npm test` (offline).
+- Test with `npm test` (offline); after a page change also `npm run test:e2e`.
 
 ## Module boundaries
 
@@ -18,6 +18,11 @@ A public static page (`site/`) for two people to save, choose, plan and remember
 | `site/app/maps.js` | parsing pasted text and Maps links; which hosts may be fetched; no fetching |
 | `site/app/area.js` | area from a Bangkok address |
 | `site/app/dates.js` | Bangkok calendar, did-you-go, .ics and Google Calendar; the clock is passed in |
+| `site/app/main.js` | starts the page; builds the `ctx` every screen is given; tabs, banners, sheets |
+| `site/app/screens/` | one file per screen or sheet; each is given `ctx` and writes only through it |
+| `site/app/{dom,icons,mark,sheet,toast,wheel,pick,parts}.js`, `styles.css` | the parts; `gallery.html` shows each one |
+| `site/app/{act,history,prefs,filters,stats}.js` | saving with toast and undo; the Back button; choices kept on this phone; filter rules; Been figures |
+| `site/sw.js` | the offline app shell; `VERSION` is its fingerprint |
 | `site/app/store.js` | the only thing the page talks to: state, dispatch, refresh, connect, drafts |
 | `site/app/backends/local.js` | db in localStorage, seeded from `site/restaurants.json` |
 | `site/app/backends/github.js` | `db.json` through api.github.com; the only code that sends the token |
@@ -26,5 +31,6 @@ A public static page (`site/`) for two people to save, choose, plan and remember
 | `tools/serve.mjs` | local preview |
 | `datarepo/` | what the private data repo holds: README and lookup workflow |
 | `test/fake-github.mjs` | in-memory GitHub for Node and browser tests |
+| `test/e2e.mjs`, `test/e2e-kit.mjs` | two-phone browser run (`npm run test:e2e`); finds an installed Playwright |
 
 `site/app/` imports nothing outside itself. `site/js/` and `site/restaurants.json` are the v1 page, frozen: cached copies still load them.

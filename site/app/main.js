@@ -369,7 +369,11 @@ window.addEventListener('online', () => {
   if (addressLink) openLink(addressLink);
   render();
 });
-window.addEventListener('offline', render);
+window.addEventListener('offline', () => {
+  render();
+  // The store learns it too, so open forms say why they cannot save.
+  store.refresh();
+});
 
 let clockTimer;
 function tick() {

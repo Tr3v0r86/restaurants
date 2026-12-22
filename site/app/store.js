@@ -217,8 +217,16 @@ export function createStore({
     if (gen !== generation || before !== epoch || seq < applied) return;
     applied = seq;
     // The first load is never held back: there is nothing on screen to protect yet.
-    if (holds && confirmed) held = { outcome, epoch, gen };
-    else settle(outcome);
+    if (!holds || !confirmed) return settle(outcome);
+    held = { outcome, epoch, gen };
+    // The list waits for the form to close; whether it can be saved does not.
+    if (outcome.error) troubled(outcome.error);
+    else {
+      status = 'ready';
+      problem = null;
+      busyUntil = 0;
+    }
+    emit();
   }
 
   function use(next) {

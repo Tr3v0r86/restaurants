@@ -525,6 +525,8 @@ const ACTIONS = {
     const entry = db.shortlists[date(action.date)];
     if (!entry) return null;
     entry[me] = null;
+    // "Start again" begins the evening over for the two of them.
+    if (action.both === true) entry[me === 'a' ? 'b' : 'a'] = null;
     if (!entry.a && !entry.b) delete db.shortlists[action.date];
     return null;
   },

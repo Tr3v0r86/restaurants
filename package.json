@@ -8,6 +8,7 @@
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "seed": "node tools/seed.mjs",
-    "preview": "node tools/serve.mjs"
+    "preview": "node tools/serve.mjs",
+    "test:e2e": "node test/e2e.mjs"
   }
 }

@@ -72,7 +72,8 @@ function wire() {
     stack.at(-1).requestClose();
   });
   matchMedia(WIDE).addEventListener('change', () => {
-    for (const sheet of stack) sheet.place();
+    // Each is shown again, oldest first, so a question stays above the form that asked it.
+    for (const sheet of stack) sheet.place(true);
     changed();
   });
 }
@@ -181,10 +182,10 @@ export function openSheet({
       }
       sheet.close(reason);
     },
-    place() {
+    place(again = false) {
       const inPanel = !modal && host && wide();
       const target = inPanel ? host : document.body;
-      if (el.open && el.parentNode === target) return;
+      if (!again && el.open && el.parentNode === target) return;
       moving = true;
       const held = el.contains(document.activeElement) ? document.activeElement : null;
       if (el.open) el.close();
